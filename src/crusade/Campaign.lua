@@ -1,0 +1,481 @@
+--[[
+CRUSADE CAMPAIGN TRACKER - Campaign service
+The only place that changes players, teams, units, resources and phases.
+The UI calls these functions; it never edits the campaign directly.
+]]
+
+local Utils = require("src/core/Utils")
+local Store = require("src/core/Store")
+local DataModel = require("src/core/DataModel")
+local Library = require("src/rules/Library")
+local Ruleset = require("src/rules/Ruleset")
+local Progression = require("src/crusade/Progression")
+
+local Campaign = {}
+
+local MAX_LOG = 400
+
+--- Append to the campaign log (bounded)
+-- @param kind string "battle" | "unit" | "force" | "campaign"
+-- @param text string Message
+function Campaign.log(kind, text)
+    local c = Store.campaign
+    if not c then return end
+    table.insert(c.log, { date = os.time(), kind = kind, text = text })
+    while #c.log > MAX_LOG do table.remove(c.log, 1) end
+    Store.touch()
+end
+
+--- Create a campaign and make it live
+-- @param setup table { name, description, rules, players = { {name,color,faction,team=index,...} } }
+-- @return table Campaign
+function Campaign.create(setup)
+    local c = DataModel.createCampaign(setup.name, setup.rules)
+    c.description = setup.description or ""
+    Store.set(c)
+    local teamIds = {}
+    for i, name in ipairs(c.ruleset.teams) do
+        local a = DataModel.createAlliance(name)
+        a.order = i
+        c.alliances[a.id] = a
+        teamIds[i] = a.id
+    end
+    for _, p in ipairs(setup.players or {}) do
+        local data = Utils.deepCopy(p)
+        data.allianceId = teamIds[p.team or 0]
+        Campaign.addPlayer(data)
+    end
+    Campaign.log("campaign", "Campaign started: " .. c.name .. " (" .. c.ruleset.name .. ")")
+    return c
+end
+
+-- Lookups ---------------------------------------------------------------------
+
+--- Players sorted by join order (stable for display)
+-- @return table Array of players
+function Campaign.players()
+    local list = {}
+    for _, p in pairs(Store.campaign.players) do list[#list + 1] = p end
+    table.sort(list, function(a, b)
+        if a.joinedDate ~= b.joinedDate then return a.joinedDate < b.joinedDate end
+        if (a.order or 0) ~= (b.order or 0) then return (a.order or 0) < (b.order or 0) end
+        return a.id < b.id
+    end)
+    return list
+end
+
+--- Teams in creation order
+-- @return table Array of alliances
+function Campaign.teams()
+    local list = {}
+    for _, a in pairs(Store.campaign.alliances) do list[#list + 1] = a end
+    table.sort(list, function(a, b)
+        if (a.order or 0) ~= (b.order or 0) then return (a.order or 0) < (b.order or 0) end
+        return a.id < b.id
+    end)
+    return list
+end
+
+--- Living units of a player, in roster order
+-- @param playerId string Player id
+-- @return table Array of units
+function Campaign.roster(playerId)
+    local c, list = Store.campaign, {}
+    for _, id in ipairs(c.players[playerId].orderOfBattle) do list[#list + 1] = c.units[id] end
+    return list
+end
+
+--- Permanently destroyed units of a player
+-- @param playerId string Player id
+-- @return table Array of units
+function Campaign.fallen(playerId)
+    local list = {}
+    for _, u in pairs(Store.campaign.units) do
+        if u.ownerId == playerId and u.isFallen then list[#list + 1] = u end
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end
+
+--- Supply used: always recalculated, never tracked incrementally
+-- @param playerId string Player id
+-- @return number Points
+function Campaign.supplyUsed(playerId)
+    local total = 0
+    for _, u in ipairs(Campaign.roster(playerId)) do total = total + u.pointsCost end
+    return total
+end
+
+--- Find the player record for a seat: by Steam id first, then by colour
+-- @param color string Seat colour
+-- @param steamId string|nil Steam id
+-- @return table|nil Player
+function Campaign.playerForSeat(color, steamId)
+    local byColor
+    for _, p in ipairs(Campaign.players()) do
+        if steamId and p.steamId == steamId then return p end
+        if p.color == color then byColor = byColor or p end
+    end
+    return byColor
+end
+
+-- Players and teams -------------------------------------------------------------
+
+--- Add a player
+-- @param data table See DataModel.createPlayer
+-- @return table|nil, string Player, or nil and the reason
+function Campaign.addPlayer(data)
+    local c = Store.campaign
+    data.name = Utils.trim(data.name)
+    if data.name == "" then return nil, "The player needs a name." end
+    local count = 0
+    for _, p in pairs(c.players) do
+        count = count + 1
+        if p.color == data.color then return nil, data.color .. " is already used by " .. p.name .. "." end
+    end
+    local p = DataModel.createPlayer(data, c.ruleset)
+    p.order = count + 1
+    c.players[p.id] = p
+    Campaign.log("force", p.name .. " joined the crusade.")
+    return p
+end
+
+--- Update a player's descriptive fields
+-- @param playerId string Player id
+-- @param data table Fields to change
+-- @return boolean, string
+function Campaign.updatePlayer(playerId, data)
+    local c = Store.campaign
+    if data.name and Utils.trim(data.name) == "" then return false, "The player needs a name." end
+    if data.color then
+        for id, p in pairs(c.players) do
+            if id ~= playerId and p.color == data.color then return false, data.color .. " is already used by " .. p.name .. "." end
+        end
+    end
+    local p = c.players[playerId]
+    for k, v in pairs(data) do p[k] = type(v) == "string" and Utils.trim(v) or v end
+    Store.touch()
+    return true
+end
+
+--- Remove a player, their units and their hold on the map
+-- @param playerId string Player id
+function Campaign.removePlayer(playerId)
+    local c = Store.campaign
+    local name = c.players[playerId].name
+    for id, u in pairs(c.units) do
+        if u.ownerId == playerId then c.units[id] = nil end
+    end
+    for _, hex in pairs(c.hexes) do
+        if hex.controlledBy == playerId then hex.controlledBy = nil end
+    end
+    c.players[playerId] = nil
+    Campaign.log("force", name .. " left the crusade.")
+end
+
+--- Put a player in a team
+-- @param playerId string Player id
+-- @param allianceId string|nil Team id, nil for none
+function Campaign.setTeam(playerId, allianceId)
+    Store.campaign.players[playerId].allianceId = allianceId
+    Store.touch()
+end
+
+--- Add a team
+-- @param name string Team name
+-- @return table|nil, string
+function Campaign.addTeam(name)
+    name = Utils.trim(name)
+    if name == "" then return nil, "The team needs a name." end
+    local a = DataModel.createAlliance(name)
+    a.order = #Campaign.teams() + 1
+    Store.campaign.alliances[a.id] = a
+    Campaign.log("campaign", "Team created: " .. name)
+    return a
+end
+
+--- Remove a team; its players become unaligned
+-- @param allianceId string Team id
+function Campaign.removeTeam(allianceId)
+    local c = Store.campaign
+    for _, p in pairs(c.players) do
+        if p.allianceId == allianceId then p.allianceId = nil end
+    end
+    for _, s in ipairs(c.sites) do
+        if s.controlledBy == allianceId then s.controlledBy = nil end
+    end
+    c.alliances[allianceId] = nil
+    Store.touch()
+end
+
+--- Are two players on the same team?
+function Campaign.sameTeam(idA, idB)
+    local a, b = Store.campaign.players[idA], Store.campaign.players[idB]
+    return a and b and a.allianceId ~= nil and a.allianceId == b.allianceId or false
+end
+
+-- Requisition points and resources ------------------------------------------------
+
+--- Add or spend RP, respecting the cap
+-- @param playerId string Player id
+-- @param amount number Change
+-- @return number Change actually applied
+function Campaign.addRP(playerId, amount)
+    local c = Store.campaign
+    local p, before = c.players[playerId], c.players[playerId].requisitionPoints
+    local cap = c.ruleset.maxRP > 0 and math.max(c.ruleset.maxRP, before) or nil
+    p.requisitionPoints = Utils.clamp(before + amount, 0, cap)
+    Store.touch()
+    return p.requisitionPoints - before
+end
+
+--- Change a custom resource (never below zero)
+-- @param playerId string Player id
+-- @param name string Resource name
+-- @param amount number Change
+-- @return number Change actually applied
+function Campaign.addResource(playerId, name, amount)
+    local p = Store.campaign.players[playerId]
+    local before = p.resources[name] or 0
+    p.resources[name] = math.max(0, before + amount)
+    Store.touch()
+    return p.resources[name] - before
+end
+
+--- Change a player's campaign points
+function Campaign.addCampaignPoints(playerId, amount)
+    local p = Store.campaign.players[playerId]
+    p.campaignPoints = math.max(0, p.campaignPoints + amount)
+    Store.touch()
+end
+
+--- Balance of a currency: "RP" or a resource name
+function Campaign.balance(playerId, currency)
+    local p = Store.campaign.players[playerId]
+    if currency == "RP" then return p.requisitionPoints end
+    return p.resources[currency] or 0
+end
+
+--- Spend RP or a resource, refusing when short
+-- @return boolean, string
+function Campaign.spend(playerId, currency, cost)
+    local have = Campaign.balance(playerId, currency)
+    if have < cost then return false, "That costs " .. cost .. " " .. currency .. "; you have " .. have .. "." end
+    if currency == "RP" then Campaign.addRP(playerId, -cost) else Campaign.addResource(playerId, currency, -cost) end
+    return true
+end
+
+--- Make every player hold every resource in the ruleset (after editing it)
+function Campaign.syncResources()
+    local c = Store.campaign
+    for _, p in pairs(c.players) do
+        for _, r in ipairs(c.ruleset.resources) do
+            if p.resources[r.name] == nil then p.resources[r.name] = r.start or 0 end
+        end
+    end
+    Store.touch()
+end
+
+-- Units ---------------------------------------------------------------------------
+
+--- Add a unit to an Order of Battle
+-- @param playerId string Player id
+-- @param data table See DataModel.createUnit
+-- @return table|nil, string Unit, or nil and the reason
+function Campaign.addUnit(playerId, data)
+    local c = Store.campaign
+    data.name = Utils.trim(data.name)
+    if data.name == "" then return nil, "The unit needs a name." end
+    -- Crusade cards need unique names: "Terminators" becomes "Terminators 2".
+    local base, n = data.name, 1
+    local function taken(name)
+        for _, u in ipairs(Campaign.roster(playerId)) do
+            if u.name == name then return true end
+        end
+        return false
+    end
+    while taken(data.name) do
+        n = n + 1
+        data.name = base .. " " .. n
+    end
+    local u = DataModel.createUnit(playerId, data)
+    c.units[u.id] = u
+    table.insert(c.players[playerId].orderOfBattle, u.id)
+    Campaign.log("unit", c.players[playerId].name .. " added " .. u.name .. " (" .. u.pointsCost .. " pts).")
+    return u
+end
+
+--- Edit a unit's card
+-- @param unitId string Unit id
+-- @param data table Fields to change
+-- @return boolean, string
+function Campaign.updateUnit(unitId, data)
+    local u, rules = Store.campaign.units[unitId], Store.campaign.ruleset
+    if data.name ~= nil and Utils.trim(data.name) == "" then return false, "The unit needs a name." end
+    for k, v in pairs(data) do u[k] = type(v) == "string" and Utils.trim(v) or v end
+    if u.isEpicHero then u.canGainXP = false end
+    Progression.refreshRank(u, rules)
+    Store.touch()
+    return true
+end
+
+--- Delete a unit entirely (a mistake, or leaving the force)
+-- @param unitId string Unit id
+function Campaign.deleteUnit(unitId)
+    local c = Store.campaign
+    local u = c.units[unitId]
+    if not u then return end
+    Utils.removeValue(c.players[u.ownerId].orderOfBattle, unitId)
+    c.units[unitId] = nil
+    Campaign.log("unit", u.name .. " was removed from " .. c.players[u.ownerId].name .. "'s force.")
+end
+
+--- Permanently destroy a unit: off the roster, but its card is kept
+-- @param unitId string Unit id
+function Campaign.killUnit(unitId)
+    local c = Store.campaign
+    local u = c.units[unitId]
+    u.isFallen = true
+    Utils.removeValue(c.players[u.ownerId].orderOfBattle, unitId)
+    Campaign.log("unit", u.name .. " was permanently destroyed.")
+end
+
+--- Is a relic already carried by any unit in the player's force?
+-- @return table|nil Unit carrying it
+function Campaign.relicHolder(playerId, relicName)
+    for _, u in ipairs(Campaign.roster(playerId)) do
+        for _, h in ipairs(u.battleHonours) do
+            if h.category == "Crusade Relic" and h.name == relicName then return u end
+        end
+    end
+    return nil
+end
+
+--- Give an honour to a unit
+-- @param unitId string Unit id
+-- @param honour table Honour data
+-- @param bonus boolean Awarded outside a rank-up
+-- @return boolean, string
+function Campaign.addHonour(unitId, honour, bonus)
+    local c = Store.campaign
+    local u = c.units[unitId]
+    if honour.category == "Crusade Relic" then
+        local holder = Campaign.relicHolder(u.ownerId, Utils.trim(honour.name))
+        if holder then return false, holder.name .. " already carries " .. honour.name .. "." end
+    end
+    local ok, reason = Progression.addHonour(u, honour, c.ruleset, bonus)
+    if ok then Campaign.log("unit", u.name .. " gained " .. honour.name .. " (" .. honour.category .. ").") end
+    return ok, reason
+end
+
+--- Remove an honour from a unit
+-- @param refund boolean Give the rank-up choice back (it was picked by mistake)
+function Campaign.removeHonour(unitId, honourId, refund)
+    local u = Store.campaign.units[unitId]
+    local h = Progression.removeHonour(u, honourId)
+    if h and refund and h.fromRank then
+        u.honoursTaken = math.max(0, u.honoursTaken - 1)
+        Progression.refreshRank(u, Store.campaign.ruleset)
+    end
+    if h then Campaign.log("unit", u.name .. " lost " .. h.name .. ".") end
+end
+
+--- Give a scar to a unit
+-- @return boolean, string
+function Campaign.addScar(unitId, scarName)
+    local u = Store.campaign.units[unitId]
+    local ok, reason = Progression.addScar(u, scarName, Store.campaign.ruleset)
+    if ok then Campaign.log("unit", u.name .. " gained the scar " .. scarName .. ".") end
+    return ok, reason
+end
+
+--- Remove a scar from a unit
+function Campaign.removeScar(unitId, scarId)
+    local u = Store.campaign.units[unitId]
+    local s = Progression.removeScar(u, scarId)
+    if s then Campaign.log("unit", u.name .. " recovered from " .. s.name .. ".") end
+end
+
+--- Manual XP change (agenda rewards, corrections)
+function Campaign.adjustXP(unitId, amount)
+    local u = Store.campaign.units[unitId]
+    local applied, ranks = Progression.addXP(u, amount, Store.campaign.ruleset)
+    if ranks > 0 then Campaign.log("unit", u.name .. " is now " .. Progression.rankName(u) .. ".") end
+    Store.touch()
+    return applied
+end
+
+--- Manual tally change. key is "unitsDestroyed", "battlesParticipated", "timesDestroyed" or a custom tally name
+function Campaign.adjustTally(unitId, key, amount, custom)
+    local t = Store.campaign.units[unitId].combatTallies
+    if custom then t = t.custom end
+    t[key] = math.max(0, (t[key] or 0) + amount)
+    Store.touch()
+end
+
+--- Units with a rank-up honour still to choose
+-- @return table Array of units
+function Campaign.unitsAwaitingHonours()
+    local list = {}
+    for _, p in ipairs(Campaign.players()) do
+        for _, u in ipairs(Campaign.roster(p.id)) do
+            if u.pendingHonours > 0 then list[#list + 1] = u end
+        end
+    end
+    return list
+end
+
+--- Pass up a rank-up honour (the unit is at its maximum, or declines)
+function Campaign.skipHonour(unitId)
+    local u = Store.campaign.units[unitId]
+    if u.pendingHonours > 0 then
+        Progression.takeRankHonour(u)
+        Campaign.log("unit", u.name .. " passed up a Battle Honour.")
+    end
+end
+
+--- Change one rule mid-campaign and bring every unit's rank into line
+-- @return boolean, string
+function Campaign.setRule(key, value)
+    local c = Store.campaign
+    local ok, reason = Ruleset.setField(c.ruleset, key, value)
+    if ok then
+        for _, u in pairs(c.units) do
+            if not u.isFallen then Progression.refreshRank(u, c.ruleset) end
+        end
+        Store.touch()
+    end
+    return ok, reason
+end
+
+-- Phases and sites ------------------------------------------------------------------
+
+--- Move to another round / phase
+function Campaign.setPhase(phase)
+    local c = Store.campaign
+    local max = c.ruleset.phases > 0 and c.ruleset.phases or nil
+    phase = Utils.clamp(phase, 1, max)
+    if phase ~= c.currentPhase then
+        c.currentPhase = phase
+        Campaign.log("campaign", "Round " .. phase .. " begins.")
+    end
+end
+
+--- Add a strategic site
+function Campaign.addSite(name)
+    name = Utils.trim(name)
+    if name == "" then return false, "The site needs a name." end
+    table.insert(Store.campaign.sites, { id = Utils.newId("site"), name = name, level = 1, controlledBy = nil })
+    Store.touch()
+    return true
+end
+
+--- Relics on offer: the ruleset's own first, then the generic ones
+function Campaign.relics()
+    local list = {}
+    for _, r in ipairs(Store.campaign.ruleset.relics) do list[#list + 1] = r end
+    for _, r in ipairs(Library.RELICS) do list[#list + 1] = r end
+    return list
+end
+
+return Campaign

@@ -1,0 +1,336 @@
+--[[
+CRUSADE CAMPAIGN TRACKER - Map, campaign and requisitions
+]]
+
+local Kit = require("src/ui/Kit")
+local App = require("src/ui/App")
+local Utils = require("src/core/Utils")
+local Store = require("src/core/Store")
+local Library = require("src/rules/Library")
+local Campaign = require("src/crusade/Campaign")
+local Requisitions = require("src/crusade/Requisitions")
+local Battle = require("src/crusade/Battle")
+local Map = require("src/crusade/Map")
+local Stats = require("src/crusade/Stats")
+
+local C = Kit.COLOR
+
+-- Map ------------------------------------------------------------------------------------
+
+local MAP_W, MAP_H = 480, 500
+
+local function grid(ctx, selected)
+    local m, cells = Store.campaign.ruleset.map, {}
+    local w = math.floor(MAP_W / (m.width + 0.5))
+    local h = math.min(math.floor(MAP_H / m.height), w)
+    for r = 1, m.height do
+        for col = 1, m.width do
+            local key = Map.key(col, r)
+            local hex, playable = Map.peek(key), Map.playable(key)
+            local owner = playable and Store.campaign.players[hex.controlledBy or ""]
+            local fill = owner and Library.colorHex(owner.color) or playable and "#3A4352" or "#191D25"
+            local node = ctx:button(playable and Kit.clip(hex.name ~= "" and hex.name or key, math.max(8, math.floor(w / 4.5))) or "", function() ctx.params.hex = key end,
+                { size = w < 56 and 10 or 12, colors = fill .. "|" .. fill .. "|" .. fill .. "|" .. fill, textColor = Kit.onColor(fill), bold = owner ~= nil })
+            local a = node.attributes
+            for _, k in ipairs({ "minWidth", "preferredWidth", "flexibleWidth", "minHeight", "preferredHeight", "flexibleHeight" }) do a[k] = nil end
+            a.width, a.height, a.rectAlignment = w - 4, h - 4, "UpperLeft"
+            local x, y = (col - 1) * w + (r % 2 == 0 and math.floor(w / 2) or 0), (r - 1) * h
+            a.offsetXY = x .. " " .. -y
+            a.textAlignment = "UpperCenter"
+            if key == selected then a.outline, a.outlineSize = "#FFFFFF", "3 -3" end
+            cells[#cells + 1] = node
+            for i, p in ipairs(Map.armiesAt(key)) do
+                if playable and i <= 4 then
+                    local size = math.min(18, math.floor((w - 8) / 4))
+                    cells[#cells + 1] = { tag = "Panel", attributes = { width = size, height = size, rectAlignment = "UpperLeft", raycastTarget = "false",
+                        offsetXY = (x + 2 + (i - 1) * (size + 2)) .. " " .. -(y + h - size - 7), color = Library.colorHex(p.color), outline = "#000000", outlineSize = "2 -2" } }
+                end
+            end
+        end
+    end
+    return { tag = "Panel", children = cells, attributes = { minWidth = MAP_W, preferredWidth = MAP_W, flexibleWidth = 0, minHeight = MAP_H, preferredHeight = MAP_H, flexibleHeight = 0, raycastTarget = "false" } }
+end
+
+App.register("map", {
+    title = "Campaign map",
+    build = function(ctx)
+        if not Map.enabled() then return { Kit.text("The map is switched off. Turn it on under Rules, Campaign.", { h = 30 }) } end
+        local c, players = Store.campaign, Campaign.players()
+        local key = ctx.params.hex
+        if key and not Map.parse(key) then key = nil end
+        local side, organise = {}, ctx:canOrganise()
+        if not key then
+            side[1] = Kit.heading("Pick a hex")
+            side[2] = Kit.text("Then set who holds it, move an army there, or start a battle over it. Squares on a hex are armies.", { top = true, h = 76, size = 14, color = C.muted })
+            local matchups = Map.matchups()
+            side[3] = Kit.heading("Matchups")
+            if #matchups == 0 then side[4] = Kit.text("None: no opposing armies are in the same or neighbouring hexes.", { top = true, h = 40, size = 14, color = C.muted }) end
+            for i = 1, math.min(5, #matchups) do
+                local match = matchups[i]
+                side[#side + 1] = ctx:button(Kit.clip(match.a.name, 11) .. " vs " .. Kit.clip(match.b.name, 11), function()
+                    local draft = Battle.newDraft({ match.a.id, match.b.id }, match.hex)
+                    draft.step = 1
+                    c.drafts[ctx.color] = draft
+                    ctx:go("battle")
+                end, { size = 14 })
+            end
+            side[#side + 1] = Kit.heading("Territory")
+            for _, p in ipairs(players) do side[#side + 1] = Kit.seat(p, { h = 20, size = 14, text = Kit.clip(p.name, 16) .. ": " .. Kit.count(Map.held(p.id), "hex", "hexes") }) end
+        else
+            local hex = Map.peek(key)
+            local owner = c.players[hex.controlledBy or ""]
+            side[1] = Kit.row({ Kit.heading("Hex " .. key), ctx:button("Done", function() ctx.params.hex = nil end, { w = 64, h = 28, size = 13 }) }, { h = 28 })
+            if hex.active then
+                if ctx.form.hex ~= key then ctx.form.hex, ctx.form.name = key, hex.name end
+                side[2] = Kit.row({ ctx:input("name", { id = "hexname", placeholder = "Name this place", limit = 24, h = 32 }), ctx:button("Save", function()
+                    Map.hex(key).name = Utils.trim(ctx.form.name)
+                end, { w = 56, size = 13, disabled = not organise }) }, { h = 32 })
+                side[3] = Kit.text("Held by " .. (owner and owner.name or "no one"), { bold = true, size = 14 })
+                local function pickers(label, pick, enabled)
+                    side[#side + 1] = Kit.text(label, { size = 13, color = C.muted, h = 18 })
+                    for i = 1, #players, 5 do
+                        local row = {}
+                        for j = i, i + 4 do
+                            local p = players[j]
+                            local fill = p and Library.colorHex(p.color)
+                            row[#row + 1] = p and ctx:button(Kit.clip(p.name, 4), function() pick(p) end, { size = 11, h = 28, colors = fill .. "|" .. fill .. "|" .. fill .. "|#333944", textColor = Kit.onColor(fill), disabled = not enabled(p) }) or Kit.space()
+                        end
+                        side[#side + 1] = Kit.row(row, { h = 28, spacing = 3 })
+                    end
+                end
+                pickers("Give it to", function(p)
+                    Map.setController(key, p.id)
+                    Campaign.log("campaign", p.name .. " takes " .. Map.label(key) .. ".")
+                end, function() return organise end)
+                side[#side + 1] = ctx:button("No one holds it", function() Map.setController(key, nil) end, { h = 28, size = 13, disabled = not organise or owner == nil })
+                pickers("Move an army here", function(p) ctx:report(Map.move(p.id, key)) end, function(p) return ctx:canEdit(p.id) end)
+                side[#side + 1] = ctx:button("Fight here", function()
+                    local ids = {}
+                    for _, p in ipairs(Map.armiesAt(key)) do ids[#ids + 1] = p.id end
+                    local draft = c.drafts[ctx.color]
+                    if draft and draft.step == 1 and #ids < 2 then
+                        draft.hex = key
+                    else
+                        draft = Battle.newDraft(ids, key)
+                        draft.step = 1
+                        c.drafts[ctx.color] = draft
+                    end
+                    ctx:go("battle")
+                end, { style = "primary" })
+            end
+            side[#side + 1] = ctx:button(hex.active and "Take out of play" or "Put back in play", function()
+                local h = Map.hex(key)
+                h.active = not h.active
+                if not h.active then h.controlledBy = nil end
+            end, { h = 28, size = 13, disabled = not organise })
+        end
+        return { Kit.row({ grid(ctx, key), Kit.column(side, { spacing = 6 }) }, { h = MAP_H + 10, spacing = 14 }),
+            Kit.row({ Kit.text(c.settings.tableMap and "The map is also drawn on the table." or "You can also draw the map on the table.", { color = C.muted }),
+                ctx:button(c.settings.tableMap and "Remove from table" or "Draw on table", function() c.settings.tableMap = not c.settings.tableMap end, { w = 170, disabled = not organise }) }, { h = 36 }) }
+    end,
+})
+
+-- Campaign -------------------------------------------------------------------------------
+
+local tabs = {}
+
+function tabs.players(ctx)
+    local c, nodes = Store.campaign, {}
+    local resources, organise = c.ruleset.resources, ctx:canOrganise()
+    local shown, pager = ctx:page(resources, 3, "resources")
+    local head = { { "Player" }, { "Campaign points", 130, "Center" } }
+    for _, r in ipairs(shown) do head[#head + 1] = { Kit.clip(r.name, 16), 130, "Center" } end
+    nodes[1] = Kit.header(head)
+    nodes[1].attributes.padding = "12 8 0 0"
+    for _, p in ipairs(Campaign.players()) do
+        local cells = { Kit.seat(p, { text = Kit.clip(p.name, 18) }), ctx:stepper(p.campaignPoints, function(d) Campaign.addCampaignPoints(p.id, d) end, { min = 0, w = 130, disabled = not organise }) }
+        for _, r in ipairs(shown) do
+            cells[#cells + 1] = ctx:stepper(p.resources[r.name] or 0, function(d) Campaign.addResource(p.id, r.name, d) end, { min = 0, w = 130, disabled = not ctx:canEdit(p.id) })
+        end
+        nodes[#nodes + 1] = Kit.row(cells, { h = 38, pad = "12 8 2 2", color = C.card })
+    end
+    nodes[#nodes + 1] = pager
+    if c.ruleset.pointsPerHex > 0 and Map.enabled() then
+        nodes[#nodes + 1] = Kit.text("Territory adds " .. c.ruleset.pointsPerHex .. " per hex on top of these in the standings.", { size = 14, color = C.muted })
+    end
+    if #resources == 0 then nodes[#nodes + 1] = Kit.text("This campaign has no extra resources. Add some under Rules, Lists.", { size = 14, color = C.muted }) end
+    return nodes
+end
+
+function tabs.teams(ctx)
+    local nodes, organise, teams = {}, ctx:canOrganise(), Campaign.teams()
+    local f = ctx.form
+    nodes[1] = Kit.row({ ctx:input("team", { placeholder = "New team name", limit = 30 }), ctx:button("Add team", function()
+        local team, reason = Campaign.addTeam(f.team)
+        if team then f.team = "" else ctx:notify(reason) end
+    end, { w = 120, disabled = not organise or #teams >= 6 }) }, { h = 34 })
+    for _, row in ipairs(Stats.teamStandings()) do
+        local t = row.team
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(t.name, 22) .. ": " .. Kit.count(row.points, "point"), { bold = true }),
+            Kit.text("Team bonus", { w = 90, size = 14, color = C.muted, align = "Right" }),
+            ctx:stepper(t.campaignPoints, function(d) t.campaignPoints = math.max(0, t.campaignPoints + d) end, { min = 0, w = 126, disabled = not organise }),
+            ctx:button("Remove", function() ctx:confirm("Remove the team " .. t.name .. "? Its players stay in the campaign.", "Remove team", function() Campaign.removeTeam(t.id) end) end, { w = 84, disabled = not organise }) },
+            { h = 38, pad = "12 8 2 2", color = C.card })
+    end
+    if #teams > 0 then
+        nodes[#nodes + 1] = Kit.heading("Players")
+        local players = Campaign.players()
+        for i = 1, #players, 2 do
+            local cells = {}
+            for j = i, i + 1 do
+                local p = players[j]
+                cells[#cells + 1] = p and Kit.seat(p, { text = Kit.clip(p.name, 16) }) or Kit.space()
+                cells[#cells + 1] = p and ctx:button(Store.campaign.alliances[p.allianceId or ""] and Kit.clip(Store.campaign.alliances[p.allianceId].name, 18) or "No team", function()
+                    local at = 0
+                    for n, t in ipairs(teams) do if t.id == p.allianceId then at = n end end
+                    Campaign.setTeam(p.id, teams[at + 1] and teams[at + 1].id or nil)
+                end, { w = 170, disabled = not organise }) or Kit.space({ w = 170 })
+            end
+            nodes[#nodes + 1] = Kit.row(cells, { h = 34, spacing = 10 })
+        end
+    end
+    return nodes
+end
+
+function tabs.stances(ctx)
+    local list, nodes = Store.campaign.ruleset.stances, {}
+    if #list == 0 then return { Kit.text("This campaign has no stances. Add some under Rules, Lists.", { color = C.muted }) } end
+    nodes[1] = Kit.text("Each player's stance for this round.", { color = C.muted })
+    for _, p in ipairs(Campaign.players()) do
+        local at, stance = 0, nil
+        for i, s in ipairs(list) do if s.name == p.stance then at, stance = i, s end end
+        nodes[#nodes + 1] = Kit.row({ Kit.seat(p, { w = 170, text = Kit.clip(p.name, 16) }),
+            ctx:button(stance and stance.name or "Choose", function() p.stance = (list[at + 1] or {}).name end, { w = 160, style = stance and "active" or "normal", disabled = not ctx:canEdit(p.id) }),
+            Kit.text(stance and Kit.clip(stance.description, 48) or "", { size = 14, color = C.muted }) }, { h = 38, pad = "12 8 2 2", color = C.card })
+    end
+    return nodes
+end
+
+function tabs.sites(ctx)
+    local c, nodes, organise, f = Store.campaign, {}, ctx:canOrganise(), ctx.form
+    nodes[1] = Kit.row({ ctx:input("site", { placeholder = "New site name", limit = 30 }), ctx:button("Add site", function()
+        if ctx:report(Campaign.addSite(f.site)) then f.site = "" end
+    end, { w = 120, disabled = not organise }) }, { h = 34 })
+    local teams = Campaign.teams()
+    local items, pager = ctx:page(c.sites, 10, "sites")
+    for _, s in ipairs(items) do
+        local at = 0
+        for i, t in ipairs(teams) do if t.id == s.controlledBy then at = i end end
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 28), { bold = true }), Kit.text("Level", { w = 44, size = 14, color = C.muted }),
+            ctx:stepper(s.level, function(d) s.level = Utils.clamp(s.level + d, 0, 10) end, { min = 0, max = 10, w = 116, disabled = not organise }),
+            ctx:button(at > 0 and Kit.clip(teams[at].name, 18) or "Unclaimed", function() s.controlledBy = teams[at + 1] and teams[at + 1].id or nil end, { w = 160, disabled = not organise or #teams == 0 }),
+            ctx:button("Remove", function() for i, x in ipairs(c.sites) do if x == s then table.remove(c.sites, i) break end end end, { w = 84, disabled = not organise }) }, { h = 38, pad = "12 8 2 2", color = C.card })
+    end
+    if #c.sites == 0 then nodes[#nodes + 1] = Kit.text("No sites yet.", { color = C.muted }) end
+    nodes[#nodes + 1] = pager
+    return nodes
+end
+
+App.register("campaign", {
+    title = "Campaign",
+    build = function(ctx)
+        local c, v = Store.campaign, ctx.view
+        local r = c.ruleset
+        local options = { { "players", "Points and resources" }, { "teams", "Teams" } }
+        if #r.stances > 0 then options[#options + 1] = { "stances", "Stances" } end
+        if r.useSites == 1 or #c.sites > 0 then options[#options + 1] = { "sites", "Sites" } end
+        local tab = "players"
+        for _, o in ipairs(options) do if o[1] == v.campaignTab then tab = o[1] end end
+        local nodes = {
+            Kit.row({ Kit.heading("Round " .. c.currentPhase .. (r.phases > 0 and " of " .. r.phases or "")),
+                ctx:stepper(c.currentPhase, function(d) Campaign.setPhase(c.currentPhase + d) end, { min = 1, max = r.phases > 0 and r.phases or nil, w = 140, disabled = not ctx:canOrganise() }) }, { h = 36 }),
+            c.description ~= "" and Kit.text(Kit.clip(c.description, 140), { color = C.muted, size = 14, h = 36 }) or nil,
+        }
+        nodes[#nodes + 1] = ctx:choice(options, tab, function(t) v.campaignTab = t end)
+        for _, n in ipairs(tabs[tab](ctx)) do nodes[#nodes + 1] = n end
+        return nodes
+    end,
+})
+
+-- Requisitions ----------------------------------------------------------------------------
+
+local function purchaseView(ctx, player, req)
+    local f, rules = ctx.form, Store.campaign.ruleset
+    local unit = req.needsUnit and Store.campaign.units[ctx.params.unitId or ""] or nil
+    if unit and (unit.ownerId ~= player.id or unit.isFallen) then unit = nil end
+    local nodes = {
+        Kit.row({ Kit.heading(req.name), ctx:button("All requisitions", function() ctx.params.id, ctx.params.unitId, ctx.view.form = nil, nil, {} end, { w = 150 }) }, { h = 34 }),
+        Kit.text(req.describe(rules), { h = 38, color = C.muted }),
+    }
+    if req.needsUnit and not unit then
+        nodes[#nodes + 1] = Kit.text("Choose a unit", { bold = true })
+        local items, pager = ctx:page(Campaign.roster(player.id), 10, "reqUnits")
+        for _, u in ipairs(items) do
+            local ok, reason = true, nil
+            if req.eligible then ok, reason = req.eligible(u, rules) end
+            nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(u.name, 34), { bold = true, w = 270, color = ok and C.text or C.muted }), Kit.text(ok and "" or Kit.clip(reason, 46), { size = 13, color = C.muted }),
+                Kit.text(req.cost(player, u) .. " RP", { w = 50 }), ctx:button("Choose", function() ctx.params.unitId, ctx.view.form = u.id, {} end, { w = 84, disabled = not ok }) }, { h = 36, pad = "12 8 2 2", color = C.card })
+        end
+        if #items == 0 then nodes[#nodes + 1] = Kit.text("This force has no units.", { color = C.muted }) end
+        nodes[#nodes + 1] = pager
+        return nodes
+    end
+    local rows, cost = {}, req.cost(player, unit)
+    if unit then
+        rows[1] = Kit.row({ Kit.text(Kit.clip(unit.name, 40), { bold = true, size = 17 }), ctx:button("Another unit", function() ctx.params.unitId, ctx.view.form = nil, {} end, { w = 130 }) }, { h = 34 })
+        rows[2] = Kit.text(unit.pointsCost .. " pts, " .. Kit.count(unit.modelCount, "model") .. ". Supply " .. Campaign.supplyUsed(player.id) .. " of " .. player.supplyLimit .. ".", { size = 14, color = C.muted })
+    end
+    for _, field in ipairs(req.form or {}) do
+        if f[field.key] == nil and field.from then f[field.key] = unit[field.from] end
+        rows[#rows + 1] = Kit.row({ Kit.text(field.label, { w = 180 }), ctx:input(field.key, { number = field.number, limit = field.number and 5 or 300 }) }, { h = 36 })
+    end
+    if req.picksScar and unit then
+        for _, s in ipairs(unit.battleScars) do
+            rows[#rows + 1] = Kit.row({ ctx:check(s.name, f.scarId == s.id, function() f.scarId = s.id end, { w = 200 }), Kit.text(Kit.clip(s.description, 66), { size = 13, color = C.muted }) }, { h = 36 })
+        end
+    end
+    rows[#rows + 1] = Kit.row({ Kit.text("Costs " .. cost .. " RP. " .. player.name .. " has " .. player.requisitionPoints .. ".", { color = cost > player.requisitionPoints and C.bad or C.text }),
+        ctx:button("Buy for " .. cost .. " RP", function()
+            local ok, message = Requisitions.purchase(player.id, req.id, unit and unit.id or nil, f)
+            if ok then ctx.params.id, ctx.params.unitId, ctx.view.form = nil, nil, {} end
+            ctx:notify(message, ok)
+        end, { w = 160, style = "primary", bold = true, disabled = cost > player.requisitionPoints or not ctx:canEdit(player.id) }) }, { h = 38 })
+    nodes[#nodes + 1] = Kit.card(rows)
+    return nodes
+end
+
+App.register("requisitions", {
+    title = "Requisitions",
+    build = function(ctx)
+        local p, c = ctx:selectedPlayer(), Store.campaign
+        if not p then return { Kit.text("Add players first.", { h = 30 }) } end
+        local edit = ctx:canEdit(p.id)
+        local nodes = { ctx:playerTabs(p.id, function(id) ctx.view.playerId, ctx.params.unitId, ctx.view.form, ctx.view.pages = id, nil, {}, {} end) }
+        local purse = { p.requisitionPoints .. " RP" }
+        for _, r in ipairs(c.ruleset.resources) do purse[#purse + 1] = (p.resources[r.name] or 0) .. " " .. r.name end
+        nodes[2] = Kit.text(Kit.clip(p.name .. " has " .. table.concat(purse, ", "), 90), { bold = true, color = C.gold })
+        local req = ctx.params.id and Requisitions.get(ctx.params.id)
+        if req then
+            for _, n in ipairs(purchaseView(ctx, p, req)) do nodes[#nodes + 1] = n end
+            return nodes
+        end
+        local upgrades = c.ruleset.upgrades
+        if #upgrades > 0 then
+            nodes[#nodes + 1] = ctx:choice({ { false, "Requisitions" }, { true, "Campaign upgrades" } }, ctx.view.upgrades or false, function(u) ctx.view.upgrades = u end)
+        end
+        if #upgrades > 0 and ctx.view.upgrades then
+            local items, pager = ctx:page(upgrades, 6, "upgrades")
+            for _, u in ipairs(items) do
+                local owned = 0
+                for _, have in ipairs(p.upgrades) do if have.name == u.name then owned = owned + 1 end end
+                nodes[#nodes + 1] = Kit.row({ Kit.column({ Kit.text(u.name .. (owned > 0 and "  (owned" .. (owned > 1 and " x" .. owned or "") .. ")" or ""), { bold = true, h = 20 }), Kit.text(Kit.clip(u.description, 130), { size = 13, h = 34, top = true, color = C.muted }) }, { spacing = 2 }),
+                    ctx:button(u.cost .. " " .. Kit.clip((u.currency or "") ~= "" and u.currency or "RP", 18), function() ctx:notify(select(2, Requisitions.purchaseUpgrade(p.id, u)), true) end,
+                        { w = 170, size = 14, disabled = not edit or Campaign.balance(p.id, (u.currency or "") ~= "" and u.currency or "RP") < (u.cost or 0) }) }, { h = 64, pad = "12 8 4 4", color = C.card })
+            end
+            nodes[#nodes + 1] = pager
+            return nodes
+        end
+        for _, r in ipairs(Requisitions.LIST) do
+            local range = ({ heroes = "1-3 RP", repair = "1-5 RP", recruits = "1-4 RP" })[r.id] or r.cost(p) .. " RP"
+            nodes[#nodes + 1] = Kit.row({ Kit.column({ Kit.text(r.name, { bold = true, h = 20 }), Kit.text(Kit.clip(r.describe(c.ruleset), 130), { size = 13, h = 34, top = true, color = C.muted }), Kit.text(r.timing, { size = 12, h = 16, color = C.info }) }, { spacing = 1 }),
+                Kit.text(range, { w = 64, align = "Center", bold = true }),
+                ctx:button("Use", function() ctx.params.id, ctx.view.form = r.id, {} end, { w = 80, disabled = not edit }) }, { h = 84, pad = "12 10 6 6", color = C.card })
+        end
+        return nodes
+    end,
+})

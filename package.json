@@ -1,13 +1,14 @@
 {
   "name": "crusade-tracker",
-  "version": "1.0.0-alpha",
-  "description": "Warhammer 40K 10th Edition Crusade Campaign Tracker for Tabletop Simulator",
+  "version": "2.0.0",
+  "description": "Warhammer 40,000 Crusade campaign tracker for Tabletop Simulator (11th Edition, with fully editable custom rules)",
   "private": true,
   "scripts": {
     "build": "node scripts/build.js",
     "build:bundle-only": "node scripts/build.js --bundle-only",
-    "generate-map": "node scripts/generate-map.js",
-    "lint": "luacheck src/ --no-color"
+    "test": "node scripts/test.js",
+    "screens": "node tests/screens.js",
+    "generate-map": "node scripts/generate-map.js"
   },
   "devDependencies": {
     "luabundler": "^1.2.3"

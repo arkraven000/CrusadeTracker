@@ -1,0 +1,194 @@
+--[[
+CRUSADE CAMPAIGN TRACKER - Rulesets
+A ruleset is plain data copied INTO each campaign when it is created, so house
+rules travel with the campaign and exports. Every number is editable in game.
+
+Baseline numbers follow the 11th Edition Crusade rules page (which carries the
+10th Edition Crusade rules forward unchanged):
+https://wahapedia.ru/wh40k11ed/the-rules/crusade-rules/
+]]
+
+local Utils = require("src/core/Utils")
+local Library = require("src/rules/Library")
+
+local Ruleset = {}
+
+--- Editable numbers and switches, in the order the rules editor shows them.
+--- min/max bound the value; toggle marks an on/off switch.
+Ruleset.FIELDS = {
+    { group = "Force", key = "startingSupply", label = "Starting supply limit", value = 1000, min = 0, max = 20000, step = 100 },
+    { group = "Force", key = "supplyIncrease", label = "Supply per requisition", value = 200, min = 0, max = 5000, step = 50 },
+    { group = "Force", key = "startingRP", label = "Starting RP", value = 5, min = 0, max = 99, step = 1 },
+    { group = "Force", key = "maxRP", label = "RP cap (0 = no cap)", value = 10, min = 0, max = 99, step = 1 },
+    { group = "Force", key = "rpPerBattle", label = "RP for every battle", value = 1, min = 0, max = 20, step = 1 },
+    { group = "Force", key = "rpWin", label = "Extra RP for a win", value = 0, min = 0, max = 20, step = 1 },
+
+    { group = "Experience", key = "xpBattle", label = "XP for taking part", value = 1, min = 0, max = 50, step = 1 },
+    { group = "Experience", key = "xpKills", label = "XP per kill milestone", value = 1, min = 0, max = 50, step = 1 },
+    { group = "Experience", key = "killsPerXP", label = "Kills per milestone", value = 3, min = 1, max = 50, step = 1 },
+    { group = "Experience", key = "xpMarked", label = "Marked for Greatness XP", value = 3, min = 0, max = 50, step = 1 },
+    { group = "Experience", key = "markedPerPlayer", label = "Units marked per player", value = 1, min = 0, max = 10, step = 1 },
+    { group = "Experience", key = "xpWin", label = "Extra XP for a win", value = 0, min = 0, max = 50, step = 1 },
+    { group = "Experience", key = "xpSurvive", label = "Extra XP for surviving", value = 0, min = 0, max = 50, step = 1 },
+    { group = "Experience", key = "xpCap", label = "Non-CHARACTER XP cap (0 = none)", value = 30, min = 0, max = 999, step = 1 },
+
+    { group = "Ranks", key = "rank2", label = "XP for Blooded", value = 6, min = 1, max = 999, step = 1 },
+    { group = "Ranks", key = "rank3", label = "XP for Battle-hardened", value = 16, min = 1, max = 999, step = 1 },
+    { group = "Ranks", key = "rank4", label = "XP for Heroic", value = 31, min = 1, max = 999, step = 1 },
+    { group = "Ranks", key = "rank5", label = "XP for Legendary", value = 51, min = 1, max = 999, step = 1 },
+    { group = "Ranks", key = "maxHonours", label = "Max honours (non-CHARACTER)", value = 3, min = 0, max = 20, step = 1 },
+    { group = "Ranks", key = "maxHonoursElite", label = "Max honours (CHARACTER / Veteran)", value = 6, min = 0, max = 20, step = 1 },
+
+    { group = "Casualties", key = "maxScars", label = "Max battle scars", value = 3, min = 0, max = 20, step = 1 },
+    { group = "Casualties", key = "outOfActionPass", label = "Out of Action passes on (D6)", value = 2, min = 1, max = 6, step = 1 },
+
+    { group = "Campaign", key = "pointsWin", label = "Campaign points: win", value = 0, min = 0, max = 100, step = 1 },
+    { group = "Campaign", key = "pointsDraw", label = "Campaign points: draw", value = 0, min = 0, max = 100, step = 1 },
+    { group = "Campaign", key = "pointsLoss", label = "Campaign points: loss", value = 0, min = 0, max = 100, step = 1 },
+    { group = "Campaign", key = "pointsPerHex", label = "Campaign points per hex held", value = 0, min = 0, max = 100, step = 1 },
+    { group = "Campaign", key = "phases", label = "Rounds / phases (0 = open-ended)", value = 0, min = 0, max = 50, step = 1 },
+    { group = "Campaign", key = "captureOnWin", label = "Winner captures the hex", value = 1, toggle = true },
+    { group = "Campaign", key = "adjacentMoves", label = "Armies move one hex at a time", value = 1, toggle = true },
+    { group = "Campaign", key = "useSites", label = "Track strategic sites", value = 0, toggle = true },
+}
+
+--- Lists a campaign can extend. `fields` drives the generic list editor.
+Ruleset.LISTS = {
+    { key = "resources", label = "Resources", singular = "resource",
+      fields = { { key = "name", label = "Name" }, { key = "start", label = "Start", number = true },
+                 { key = "perBattle", label = "Per battle", number = true }, { key = "perWin", label = "Extra per win", number = true } } },
+    { key = "upgrades", label = "Requisitions and upgrades", singular = "upgrade",
+      fields = { { key = "name", label = "Name" }, { key = "cost", label = "Cost", number = true },
+                 { key = "currency", label = "Paid in (RP or a resource)" }, { key = "description", label = "Effect" } } },
+    { key = "traits", label = "Battle traits", singular = "trait",
+      fields = { { key = "name", label = "Name" }, { key = "description", label = "Effect" } } },
+    { key = "relics", label = "Crusade relics", singular = "relic",
+      fields = { { key = "name", label = "Name" }, { key = "tier", label = "Tier (Artificer, Antiquity, Legendary)" }, { key = "description", label = "Effect" } } },
+    { key = "scars", label = "Battle scars", singular = "scar",
+      fields = { { key = "name", label = "Name" }, { key = "description", label = "Effect" } } },
+    { key = "unitTallies", label = "Extra unit tallies", singular = "tally", fields = { { key = "name", label = "Name" } } },
+    { key = "stances", label = "Strategic stances", singular = "stance",
+      fields = { { key = "name", label = "Name" }, { key = "description", label = "Effect" } } },
+}
+
+local function baseline()
+    local r = { teams = {}, map = { enabled = false, width = 7, height = 6 } }
+    for _, f in ipairs(Ruleset.FIELDS) do r[f.key] = f.value end
+    for _, l in ipairs(Ruleset.LISTS) do r[l.key] = {} end
+    return r
+end
+
+local function resource(name, start, perBattle, perWin)
+    return { name = name, start = start or 0, perBattle = perBattle or 0, perWin = perWin or 0 }
+end
+
+--- Campaign presets. `set` overrides the baseline above.
+Ruleset.PRESETS = {
+    { id = "core11", name = "11th Edition Crusade", edition = "11th",
+      description = "Standard Crusade rules as used in 11th Edition. No teams, no extra resources.", set = {} },
+    { id = "playon", name = "Play On Style Team Crusade", edition = "11th",
+      description = "Custom 11th Edition campaign in the format of Play On Tabletop's Crusade show: three teams, army tokens on a map that decide the matchups, and a roundtable between rounds. Scoring numbers are starting suggestions, not Play On's own. Edit them to match your rules.",
+      set = { teams = { "Team One", "Team Two", "Team Three" }, map = { enabled = true, width = 7, height = 6 },
+              phases = 3, pointsWin = 3, pointsDraw = 1, pointsPerHex = 1 } },
+    { id = "custom", name = "Blank Custom Crusade", edition = "11th",
+      description = "Two teams, a map and one custom resource to rename. Change anything: XP, ranks, RP, honours, scars, resources and upgrades.",
+      set = { teams = { "Attackers", "Defenders" }, map = { enabled = true, width = 7, height = 6 }, phases = 3, pointsWin = 3, pointsDraw = 1,
+              resources = { resource("Supplies", 0, 1, 1) } } },
+    { id = "tyrannic", name = "Tyrannic War", edition = "11th",
+      description = "Defenders, Invaders and Raiders over three phases, with a veteran tally on every unit and Monster Hunter / Striding Behemoth upgrades.",
+      set = { teams = { "Defenders", "Invaders", "Raiders" }, phases = 3, unitTallies = { { name = "Veteran tally" } },
+              upgrades = {
+                { name = "Monster Hunters", cost = 1, currency = "RP", description = "INFANTRY or MOUNTED unit gains the Tyrannic War Veteran keyword and its upgrade tree." },
+                { name = "Striding Behemoths", cost = 1, currency = "RP", description = "MONSTER or WALKER unit gains the Tyrannic War Veteran keyword and its upgrade tree." } } } },
+    { id = "pariah", name = "Pariah Nexus", edition = "11th",
+      description = "Seekers, Protectors and Interlopers harvest Blackstone Fragments over three phases, picking a Strategic Footing each phase.",
+      set = { teams = { "Seekers", "Protectors", "Interlopers" }, phases = 3, resources = { resource("Blackstone Fragments") },
+              stances = { { name = "Aggressive", description = "Commit to an all-out assault." }, { name = "Balanced", description = "Maintain flexibility." }, { name = "Defensive", description = "Dig in and hold." } },
+              upgrades = {
+                { name = "Single-Minded Seeker", cost = 10, currency = "Blackstone Fragments", description = "After a game with this Warlord roll D6 (+2 if you won): on 6+ gain 3 fragments." },
+                { name = "Neuro-Emitter", cost = 15, currency = "Blackstone Fragments", description = "Once per battle three friendly units gain Feel No Pain 5+ against Psychic Attacks for a phase." },
+                { name = "Acquisitive Opportunist", cost = 15, currency = "Blackstone Fragments", description = "Warlord gains Scouts 6\", Lone Operative or Stealth, by Footing." },
+                { name = "Empathic Disinclinator", cost = 20, currency = "Blackstone Fragments", description = "Friendly units near one chosen objective have a 5+ invulnerable save." },
+                { name = "Empyrically Polarised Blackstone", cost = 20, currency = "Blackstone Fragments", description = "Once per phase, change your Footing after they are revealed." } } } },
+    { id = "nachmund", name = "Nachmund Gauntlet", edition = "11th",
+      description = "Guardians, Despoilers and Marauders fight over Strategic Sites with Strategic Asset Points across three phases.",
+      set = { teams = { "Guardians", "Despoilers", "Marauders" }, phases = 3, useSites = 1, resources = { resource("Strategic Asset Points") } } },
+    { id = "armageddon", name = "Armageddon", edition = "11th",
+      description = "Imperium against Chaos and Orks. Track Anomalies and Hellscapes in battle notes; there are no fixed phases.",
+      set = { teams = { "Imperium", "Chaos", "Orks" } } },
+    { id = "core10", name = "10th Edition Crusade", edition = "10th",
+      description = "The same Crusade rules labelled for a 10th Edition group.", set = {} },
+}
+
+--- Get a preset by id
+-- @param id string Preset id
+-- @return table Preset (the first one when unknown)
+function Ruleset.preset(id)
+    for _, p in ipairs(Ruleset.PRESETS) do
+        if p.id == id then return p end
+    end
+    return Ruleset.PRESETS[1]
+end
+
+--- Build a complete, independent ruleset from a preset
+-- @param presetId string Preset id
+-- @return table Ruleset data
+function Ruleset.create(presetId)
+    local preset = Ruleset.preset(presetId)
+    local rules = baseline()
+    for k, v in pairs(preset.set) do rules[k] = Utils.deepCopy(v) end
+    rules.presetId, rules.name, rules.edition = preset.id, preset.name, preset.edition
+    return rules
+end
+
+--- Fill gaps in a stored ruleset (older saves, hand-edited imports)
+-- @param rules table|nil Stored ruleset
+-- @return table Complete ruleset
+function Ruleset.complete(rules)
+    if type(rules) ~= "table" then return Ruleset.create("core11") end
+    Utils.fillDefaults(rules, baseline())
+    for _, f in ipairs(Ruleset.FIELDS) do
+        if type(rules[f.key]) ~= "number" then rules[f.key] = f.value end
+    end
+    rules.name = rules.name or "Custom Crusade"
+    rules.edition = rules.edition or "11th"
+    return rules
+end
+
+--- Change one number, keeping rank thresholds in ascending order
+-- @param rules table Ruleset
+-- @param key string Field key
+-- @param value number New value
+-- @return boolean, string Success and reason when refused
+function Ruleset.setField(rules, key, value)
+    for _, f in ipairs(Ruleset.FIELDS) do
+        if f.key == key then
+            value = f.toggle and (value ~= 0 and 1 or 0) or Utils.clamp(value, f.min, f.max)
+            local n = tonumber(key:match("^rank(%d)$"))
+            if n then
+                local below, above = rules["rank" .. (n - 1)] or 0, rules["rank" .. (n + 1)]
+                if value <= below or (above and value >= above) then
+                    return false, "Rank thresholds must go up in order."
+                end
+            end
+            rules[key] = value
+            return true
+        end
+    end
+    return false, "Unknown rule."
+end
+
+local function combined(base, extra)
+    local list = {}
+    for _, e in ipairs(extra or {}) do list[#list + 1] = e end
+    for _, e in ipairs(base) do list[#list + 1] = e end
+    return list
+end
+
+--- Battle scars available in this ruleset (custom ones first)
+function Ruleset.scars(rules) return combined(Library.SCARS, rules.scars) end
+
+--- Battle traits available in this ruleset (custom ones first)
+function Ruleset.traits(rules) return combined(Library.TRAITS, rules.traits) end
+
+return Ruleset
