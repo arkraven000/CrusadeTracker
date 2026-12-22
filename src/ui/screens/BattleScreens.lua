@@ -42,10 +42,17 @@ steps[1] = function(ctx, draft)
         nodes[#nodes + 1] = Kit.row({ Kit.text("Fought over", { w = 120 }), Kit.text(draft.hex and Map.label(draft.hex) or "Nowhere on the map", { bold = true }),
             ctx:button("Clear", function() draft.hex = nil end, { w = 80, disabled = draft.hex == nil }),
             ctx:button("Pick on the map", function() ctx:go("map") end, { w = 160 }) }, { h = 34 })
+        local a, b = draft.participants[1], draft.participants[2]
+        local pa, pb = a and Store.campaign.players[a.playerId], b and Store.campaign.players[b.playerId]
+        if #draft.participants == 2 and pa.mapHex and pb.mapHex and pa.mapHex ~= pb.mapHex then
+            -- Neighbours can fight over either hex; the players decide who attacks.
+            local options = { { pa.mapHex, Kit.clip(pa.name, 14) .. "'s: " .. Kit.clip(Map.label(pa.mapHex), 18) }, { pb.mapHex, Kit.clip(pb.name, 14) .. "'s: " .. Kit.clip(Map.label(pb.mapHex), 18) } }
+            nodes[#nodes + 1] = Kit.row({ Kit.text("Whose hex?", { w = 120 }), ctx:choice(options, draft.hex, function(k) draft.hex = k end) }, { h = 34 })
+        end
         if #matchups > 0 then nodes[#nodes + 1] = Kit.heading("Matchups on the map") end
         for i = 1, math.min(5, #matchups) do
             local m = matchups[i]
-            nodes[#nodes + 1] = ctx:button(m.a.name .. " vs " .. m.b.name .. " at " .. Map.label(m.hex) .. (m.contact == "same" and " (same hex)" or " (next to each other)"), function()
+            nodes[#nodes + 1] = ctx:button(m.a.name .. " vs " .. m.b.name .. " at " .. Map.label(m.hex) .. (m.contact == "same" and " (same hex)" or " (next to each other)") .. (m.played and " · played" or ""), function()
                 while #draft.participants > 0 do Battle.toggleParticipant(draft, draft.participants[1].playerId) end
                 Battle.toggleParticipant(draft, m.a.id)
                 Battle.toggleParticipant(draft, m.b.id)
@@ -99,9 +106,9 @@ steps[3] = function(ctx, draft)
     local function vp(d) p.victoryPoints = Utils.clamp(p.victoryPoints + d, 0, 999) end
     nodes[2] = Kit.row({
         Kit.text("Victory points", { w = 104 }),
-        ctx:button("-10", function() vp(-10) end, { w = 42 }), ctx:button("-1", function() vp(-1) end, { w = 36 }),
+        ctx:button("-10", function() vp(-10) end, { again = true, w = 42 }), ctx:button("-1", function() vp(-1) end, { again = true, w = 36 }),
         Kit.text(p.victoryPoints, { w = 46, align = "Center", bold = true, size = 18 }),
-        ctx:button("+1", function() vp(1) end, { w = 36 }), ctx:button("+5", function() vp(5) end, { w = 38 }), ctx:button("+10", function() vp(10) end, { w = 42 }),
+        ctx:button("+1", function() vp(1) end, { again = true, w = 36 }), ctx:button("+5", function() vp(5) end, { again = true, w = 38 }), ctx:button("+10", function() vp(10) end, { again = true, w = 42 }),
         ctx:choice({ { "auto", "By VP" }, { "win", "Win" }, { "draw", "Draw" }, { "loss", "Loss" } }, p.result or "auto", function(r) p.result = r ~= "auto" and r or nil end, { size = 13 }),
         Kit.text(RESULT_TEXT[Battle.result(draft, p)], { w = 46, align = "Center", bold = true, color = RESULT_COLOR[Battle.result(draft, p)] }),
     }, { h = 36, spacing = 4 })
@@ -243,15 +250,20 @@ App.register("battle", {
                     draft.step, v.pages = draft.step + 1, {}
                     return
                 end
-                local record, reason = Battle.commit(draft)
-                if not record then return ctx:notify(reason) end
-                c.drafts[ctx.color] = nil
-                Vault.backup()
-                v.stack = {}
-                ctx:go("battleDetail", { battleId = record.id })
-                v.stack = {}
-                ctx:notify("Battle saved.", true)
-                broadcastToAll(Battle.headline(record), { 0.88, 0.72, 0.35 })
+                local function save()
+                    local record, reason = Battle.commit(draft)
+                    if not record then return ctx:notify(reason) end
+                    c.drafts[ctx.color] = nil
+                    local safe = Vault.backup()
+                    v.stack = {}
+                    ctx:go("battleDetail", { battleId = record.id })
+                    v.stack = {}
+                    ctx:notify(safe and "Battle saved." or "Battle saved, but the notebook backup could not be written.", safe)
+                    broadcastToAll(Battle.headline(record), { 0.88, 0.72, 0.35 })
+                end
+                local twin = Battle.duplicateOf(draft)
+                if not twin then return save() end
+                ctx:confirm("These players already have a battle this round: " .. Battle.headline(twin) .. ". Is this another game?", "Save another", save)
             end, { w = 160, style = "primary", bold = true }),
         }, { h = 42 })
         return nodes
@@ -289,11 +301,11 @@ App.register("battleDetail", {
         local c, b = Store.campaign, nil
         for _, x in ipairs(c.battles) do if x.id == ctx.params.battleId then b = x end end
         if not b then return { Kit.text("This battle has been undone.", { h = 30 }) } end
-        local last = c.battles[#c.battles] == b and c.undo ~= nil and c.undo.battleId == b.id
+        local last = Battle.canUndo(b)
         local place = b.hex and Map.enabled() and " · " .. Map.label(b.hex) or ""
         local nodes = { Kit.row({ Kit.text(Kit.clip(Utils.formatDate(b.date) .. " · Round " .. (b.phase or 1) .. " · " .. (b.size or "") .. ((b.mission or "") ~= "" and " · " .. b.mission or "") .. place, 80), { color = C.muted }),
             ctx:button("Undo battle", function()
-                ctx:confirm("Undo battle " .. (b.number or "") .. "? XP, tallies, scars, RP and the map go back to how they were before it.", "Undo battle", function() ctx:report(Battle.undoLast()) end)
+                ctx:confirm("Undo battle " .. (b.number or "") .. "? The XP, tallies, scars, RP and territory it gave are taken back. Purchases, honours and edits made since then stay.", "Undo battle", function() ctx:report(Battle.undoLast()) end)
             end, { w = 130, disabled = not last or not ctx:canOrganise() }) }, { h = 34 }) }
         local rows = {}
         for _, p in ipairs(b.participants) do

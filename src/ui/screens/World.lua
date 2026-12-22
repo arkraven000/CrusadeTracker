@@ -67,7 +67,7 @@ App.register("map", {
             if #matchups == 0 then side[4] = Kit.text("None: no opposing armies are in the same or neighbouring hexes.", { top = true, h = 40, size = 14, color = C.muted }) end
             for i = 1, math.min(5, #matchups) do
                 local match = matchups[i]
-                side[#side + 1] = ctx:button(Kit.clip(match.a.name, 11) .. " vs " .. Kit.clip(match.b.name, 11), function()
+                side[#side + 1] = ctx:button(Kit.clip(match.a.name, 11) .. " vs " .. Kit.clip(match.b.name, 11) .. (match.played and " (played)" or ""), function()
                     local draft = Battle.newDraft({ match.a.id, match.b.id }, match.hex)
                     draft.step = 1
                     c.drafts[ctx.color] = draft
@@ -75,7 +75,7 @@ App.register("map", {
                 end, { size = 14 })
             end
             side[#side + 1] = Kit.heading("Territory")
-            for _, p in ipairs(players) do side[#side + 1] = Kit.seat(p, { h = 20, size = 14, text = Kit.clip(p.name, 16) .. ": " .. Kit.count(Map.held(p.id), "hex", "hexes") }) end
+            for _, p in ipairs(players) do side[#side + 1] = Kit.seat(p, { h = 20, size = 14, text = Kit.clip(p.name, 16) .. ": " .. Kit.count(Map.held(p.id), "hex", "hexes") .. (Map.hasMoved(p) and ", moved" or "") }) end
         else
             local hex = Map.peek(key)
             local owner = c.players[hex.controlledBy or ""]
@@ -83,7 +83,7 @@ App.register("map", {
             if hex.active then
                 if ctx.form.hex ~= key then ctx.form.hex, ctx.form.name = key, hex.name end
                 side[2] = Kit.row({ ctx:input("name", { id = "hexname", placeholder = "Name this place", limit = 24, h = 32 }), ctx:button("Save", function()
-                    Map.hex(key).name = Utils.trim(ctx.form.name)
+                    Map.rename(key, ctx.form.name)
                 end, { w = 56, size = 13, disabled = not organise }) }, { h = 32 })
                 side[3] = Kit.text("Held by " .. (owner and owner.name or "no one"), { bold = true, size = 14 })
                 local function pickers(label, pick, enabled)
@@ -103,7 +103,14 @@ App.register("map", {
                     Campaign.log("campaign", p.name .. " takes " .. Map.label(key) .. ".")
                 end, function() return organise end)
                 side[#side + 1] = ctx:button("No one holds it", function() Map.setController(key, nil) end, { h = 28, size = 13, disabled = not organise or owner == nil })
-                pickers("Move an army here", function(p) ctx:report(Map.move(p.id, key)) end, function(p) return ctx:canEdit(p.id) end)
+                pickers("Move an army here", function(p)
+                    local ok, reason = Map.move(p.id, key)
+                    if not ok and organise then
+                        ctx:confirm(reason .. " Move it anyway?", "Move anyway", function() Map.move(p.id, key, true) end)
+                    elseif not ok then
+                        ctx:notify(reason)
+                    end
+                end, function(p) return ctx:canEdit(p.id) end)
                 side[#side + 1] = ctx:button("Fight here", function()
                     local ids = {}
                     for _, p in ipairs(Map.armiesAt(key)) do ids[#ids + 1] = p.id end
@@ -119,9 +126,7 @@ App.register("map", {
                 end, { style = "primary" })
             end
             side[#side + 1] = ctx:button(hex.active and "Take out of play" or "Put back in play", function()
-                local h = Map.hex(key)
-                h.active = not h.active
-                if not h.active then h.controlledBy = nil end
+                Map.setActive(key, not Map.peek(key).active)
             end, { h = 28, size = 13, disabled = not organise })
         end
         return { Kit.row({ grid(ctx, key), Kit.column(side, { spacing = 6 }) }, { h = MAP_H + 10, spacing = 14 }),
@@ -143,9 +148,9 @@ function tabs.players(ctx)
     nodes[1] = Kit.header(head)
     nodes[1].attributes.padding = "12 8 0 0"
     for _, p in ipairs(Campaign.players()) do
-        local cells = { Kit.seat(p, { text = Kit.clip(p.name, 18) }), ctx:stepper(p.campaignPoints, function(d) Campaign.addCampaignPoints(p.id, d) end, { min = 0, w = 130, disabled = not organise }) }
+        local cells = { Kit.seat(p, { text = Kit.clip(p.name, 18) }), ctx:stepper(p.campaignPoints, function(d) Campaign.correctCampaignPoints(p.id, d) end, { min = 0, w = 130, disabled = not organise }) }
         for _, r in ipairs(shown) do
-            cells[#cells + 1] = ctx:stepper(p.resources[r.name] or 0, function(d) Campaign.addResource(p.id, r.name, d) end, { min = 0, w = 130, disabled = not ctx:canEdit(p.id) })
+            cells[#cells + 1] = ctx:stepper(p.resources[r.name] or 0, function(d) Campaign.correctResource(p.id, r.name, d) end, { min = 0, w = 130, disabled = not ctx:canEdit(p.id) })
         end
         nodes[#nodes + 1] = Kit.row(cells, { h = 38, pad = "12 8 2 2", color = C.card })
     end
@@ -168,7 +173,7 @@ function tabs.teams(ctx)
         local t = row.team
         nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(t.name, 22) .. ": " .. Kit.count(row.points, "point"), { bold = true }),
             Kit.text("Team bonus", { w = 90, size = 14, color = C.muted, align = "Right" }),
-            ctx:stepper(t.campaignPoints, function(d) t.campaignPoints = math.max(0, t.campaignPoints + d) end, { min = 0, w = 126, disabled = not organise }),
+            ctx:stepper(t.campaignPoints, function(d) Campaign.correctTeamPoints(t.id, d) end, { min = 0, w = 126, disabled = not organise }),
             ctx:button("Remove", function() ctx:confirm("Remove the team " .. t.name .. "? Its players stay in the campaign.", "Remove team", function() Campaign.removeTeam(t.id) end) end, { w = 84, disabled = not organise }) },
             { h = 38, pad = "12 8 2 2", color = C.card })
     end
@@ -200,7 +205,7 @@ function tabs.stances(ctx)
         local at, stance = 0, nil
         for i, s in ipairs(list) do if s.name == p.stance then at, stance = i, s end end
         nodes[#nodes + 1] = Kit.row({ Kit.seat(p, { w = 170, text = Kit.clip(p.name, 16) }),
-            ctx:button(stance and stance.name or "Choose", function() p.stance = (list[at + 1] or {}).name end, { w = 160, style = stance and "active" or "normal", disabled = not ctx:canEdit(p.id) }),
+            ctx:button(stance and stance.name or "Choose", function() Campaign.setStance(p.id, (list[at + 1] or {}).name) end, { w = 160, style = stance and "active" or "normal", disabled = not ctx:canEdit(p.id) }),
             Kit.text(stance and Kit.clip(stance.description, 48) or "", { size = 14, color = C.muted }) }, { h = 38, pad = "12 8 2 2", color = C.card })
     end
     return nodes
@@ -217,9 +222,9 @@ function tabs.sites(ctx)
         local at = 0
         for i, t in ipairs(teams) do if t.id == s.controlledBy then at = i end end
         nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 28), { bold = true }), Kit.text("Level", { w = 44, size = 14, color = C.muted }),
-            ctx:stepper(s.level, function(d) s.level = Utils.clamp(s.level + d, 0, 10) end, { min = 0, max = 10, w = 116, disabled = not organise }),
-            ctx:button(at > 0 and Kit.clip(teams[at].name, 18) or "Unclaimed", function() s.controlledBy = teams[at + 1] and teams[at + 1].id or nil end, { w = 160, disabled = not organise or #teams == 0 }),
-            ctx:button("Remove", function() for i, x in ipairs(c.sites) do if x == s then table.remove(c.sites, i) break end end end, { w = 84, disabled = not organise }) }, { h = 38, pad = "12 8 2 2", color = C.card })
+            ctx:stepper(s.level, function(d) Campaign.updateSite(s, Utils.clamp(s.level + d, 0, 10), s.controlledBy) end, { min = 0, max = 10, w = 116, disabled = not organise }),
+            ctx:button(at > 0 and Kit.clip(teams[at].name, 18) or "Unclaimed", function() Campaign.updateSite(s, s.level, teams[at + 1] and teams[at + 1].id or nil) end, { w = 160, disabled = not organise or #teams == 0 }),
+            ctx:button("Remove", function() Campaign.removeSite(s) end, { w = 84, disabled = not organise }) }, { h = 38, pad = "12 8 2 2", color = C.card })
     end
     if #c.sites == 0 then nodes[#nodes + 1] = Kit.text("No sites yet.", { color = C.muted }) end
     nodes[#nodes + 1] = pager

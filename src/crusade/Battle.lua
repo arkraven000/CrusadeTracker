@@ -7,19 +7,23 @@ applied or applied twice, and undoLast() can reverse it.
 
 local Utils = require("src/core/Utils")
 local Store = require("src/core/Store")
+local DataModel = require("src/core/DataModel")
 local Campaign = require("src/crusade/Campaign")
 local Progression = require("src/crusade/Progression")
 local Map = require("src/crusade/Map")
+local Library = require("src/rules/Library")
 
 local Battle = {}
+
+local UNDO_DEPTH = 10 -- recent battles that can be undone, newest first
 
 --- Start a draft
 -- @param playerIds table|nil Players to include
 -- @param hex string|nil Hex key the battle is fought over
 -- @return table Draft
 function Battle.newDraft(playerIds, hex)
-    local draft = { size = "Strike Force", mission = "", notes = "", hex = hex, participants = {},
-                    kills = {}, destroyed = {}, marked = {}, bonusXP = {}, outOfAction = {} }
+    local draft = DataModel.createDraft()
+    draft.hex = hex
     for _, id in ipairs(playerIds or {}) do Battle.toggleParticipant(draft, id) end
     return draft
 end
@@ -83,11 +87,30 @@ function Battle.armyPoints(participant)
     return total
 end
 
---- Result for a participant: chosen by hand, otherwise read from victory points.
+-- What the results chosen by hand say about a participant who has none: a side
+-- shares its result, and one side's win is every other side's loss.
+local function impliedResult(draft, participant)
+    local enemies, lost = 0, 0
+    for _, q in ipairs(draft.participants) do
+        if q ~= participant and Campaign.sameTeam(participant.playerId, q.playerId) then
+            if q.result then return q.result end
+        elseif q ~= participant then
+            enemies = enemies + 1
+            if q.result == "win" then return "loss" end
+            if q.result == "draw" then return "draw" end
+            if q.result == "loss" then lost = lost + 1 end
+        end
+    end
+    return enemies > 0 and lost == enemies and "win" or nil
+end
+
+--- Result for a participant: chosen by hand, implied by another hand-made
+--- choice, or read from victory points.
 -- Teammates share a side, so the best total across a team decides.
 -- @return string "win" | "loss" | "draw"
 function Battle.result(draft, participant)
-    if participant.result then return participant.result end
+    local chosen = participant.result or impliedResult(draft, participant)
+    if chosen then return chosen end
     local function sideScore(p)
         local total = 0
         for _, q in ipairs(draft.participants) do
@@ -172,6 +195,46 @@ function Battle.resolveTest(draft, unitId, choice, value)
     test.choice, test.value = choice, value
 end
 
+-- The unit's card may have changed since its test was entered (a scar repaired,
+-- an honour removed). Returns false when the choice no longer fits.
+local function testStillFits(unit, test)
+    local rules = Store.campaign.ruleset
+    test.modifier = Progression.outOfActionModifier(unit, rules)
+    test.passed = test.roll + test.modifier >= rules.outOfActionPass
+    if test.passed then
+        test.choice, test.value = nil, nil
+        return true
+    end
+    local mustGo, fits = Battle.mustBeRemoved(unit), true
+    if mustGo then
+        fits = test.choice == "lost"
+    elseif test.choice == "scar" then
+        fits = Battle.canTakeScar(unit) and Library.find(Progression.availableScars(unit, rules), test.value) ~= nil
+    elseif test.choice == "blow" then
+        fits = false
+        for _, h in ipairs(unit.battleHonours) do fits = fits or h.id == test.value end
+    elseif test.choice == "lost" then
+        fits = false
+    end
+    if not fits then test.choice, test.value = mustGo and "lost" or nil, nil end
+    return fits
+end
+
+--- A battle between the same players already recorded this round
+-- @return table|nil Battle record
+function Battle.duplicateOf(draft)
+    local c = Store.campaign
+    for i = #c.battles, 1, -1 do
+        local b = c.battles[i]
+        if b.phase == c.currentPhase and #b.participants == #draft.participants then
+            local same = true
+            for _, p in ipairs(b.participants) do same = same and Battle.participant(draft, p.playerId) ~= nil end
+            if same then return b end
+        end
+    end
+    return nil
+end
+
 --- Check a draft up to a wizard step (1 setup, 2 armies, 3 results, 4 aftermath)
 -- @return boolean, string
 function Battle.validate(draft, step)
@@ -187,10 +250,24 @@ function Battle.validate(draft, step)
             end
         end
     end
+    if step >= 3 then
+        for i, p in ipairs(draft.participants) do
+            for j = i + 1, #draft.participants do
+                local q = draft.participants[j]
+                local a, b = p.result, q.result
+                local allied = Campaign.sameTeam(p.playerId, q.playerId)
+                if a and b and ((allied and a ~= b) or (not allied and (a == "win" and b ~= "loss" or b == "win" and a ~= "loss"))) then
+                    return false, c.players[p.playerId].name .. " and " .. c.players[q.playerId].name .. " cannot both have those results."
+                end
+            end
+        end
+    end
     if step >= 4 then
         for _, u in ipairs(Battle.unitsToTest(draft)) do
             local test = draft.outOfAction[u.id]
             if not test then return false, u.name .. " still needs its Out of Action test." end
+            local owner = c.players[u.ownerId].name
+            if not testStillFits(u, test) then return false, owner .. "'s " .. u.name .. " has changed since its test. Check what happens to it." end
             if not test.passed and not test.choice then return false, "Choose what happens to " .. u.name .. "." end
         end
     end
@@ -230,10 +307,11 @@ function Battle.commit(draft)
     local rules = c.ruleset
     draft.committed = true
 
-    local record = { id = Utils.newId("b"), number = (c.battleCount or #c.battles) + 1, date = os.time(), phase = c.currentPhase,
-                     size = draft.size, mission = Utils.trim(draft.mission), notes = Utils.trim(draft.notes), hex = draft.hex,
-                     participants = {}, kills = {}, destroyed = {}, marked = {}, xp = {}, outOfAction = {}, unitNames = {} }
-    local undo = { battleId = record.id, units = {}, players = {}, hex = nil }
+    local record = DataModel.createBattle()
+    record.id, record.number, record.date, record.phase = Utils.newId("b"), (c.battleCount or #c.battles) + 1, os.time(), c.currentPhase
+    record.size, record.mission, record.notes, record.hex = draft.size, Utils.trim(draft.mission), Utils.trim(draft.notes), draft.hex
+    -- What this battle changed, so exactly that can be taken back later.
+    local undo = { units = {}, players = {} }
 
     -- Everything read from the draft is worked out before anything changes.
     local plan = {}
@@ -248,7 +326,8 @@ function Battle.commit(draft)
         local p, player = entry.participant, c.players[entry.participant.playerId]
         for _, id in ipairs(p.units) do
             local u = c.units[id]
-            undo.units[id] = Utils.deepCopy(u)
+            local change = {}
+            undo.units[id] = change
             record.unitNames[id] = u.name
             local kills = draft.kills[id] or 0
             u.combatTallies.battlesParticipated = u.combatTallies.battlesParticipated + 1
@@ -257,7 +336,7 @@ function Battle.commit(draft)
             if draft.marked[id] then record.marked[id] = true end
             local applied, ranks = Progression.addXP(u, entry.xp[id], rules)
             record.xp[id] = applied
-            if ranks > 0 then Campaign.log("unit", u.name .. " is now " .. Progression.rankName(u) .. ".") end
+            if ranks > 0 then Campaign.log("unit", Campaign.unitLabel(u) .. " is now " .. Progression.rankName(u) .. ".") end
             if draft.destroyed[id] then
                 record.destroyed[id] = true
                 u.combatTallies.timesDestroyed = u.combatTallies.timesDestroyed + 1
@@ -267,12 +346,15 @@ function Battle.commit(draft)
                     if not test.passed then
                         if test.choice == "scar" then
                             Progression.addScar(u, test.value, rules)
+                            change.scar = u.battleScars[#u.battleScars].id
                             outcome = "Scar: " .. test.value
                         elseif test.choice == "blow" then
-                            local lost = Progression.removeHonour(u, test.value)
-                            outcome = "Lost " .. (lost and lost.name or "an honour")
+                            for i, h in ipairs(u.battleHonours) do if h.id == test.value then change.honourAt = i end end
+                            change.honour = Progression.removeHonour(u, test.value)
+                            outcome = "Lost " .. change.honour.name
                         else
                             Campaign.killUnit(id)
+                            change.killed = true
                             outcome = "Permanently destroyed"
                         end
                     end
@@ -304,8 +386,8 @@ function Battle.commit(draft)
         for _, w in ipairs(winners) do
             if w.mapHex == draft.hex then captor = w break end
         end
-        undo.hex = { key = draft.hex, controlledBy = hex.controlledBy }
         if hex.controlledBy ~= captor.id then
+            undo.hexHolder = hex.controlledBy
             Map.setController(draft.hex, captor.id)
             record.captured = captor.id
         end
@@ -313,7 +395,9 @@ function Battle.commit(draft)
 
     c.battleCount = record.number
     table.insert(c.battles, record)
-    c.undo = undo
+    record.undo = undo
+    local old = c.battles[#c.battles - UNDO_DEPTH]
+    if old then old.undo = nil end
     Campaign.log("battle", Battle.headline(record))
     return record
 end
@@ -331,19 +415,37 @@ function Battle.headline(record)
     return "Battle " .. (record.number or "?") .. ": " .. table.concat(names, " vs ") .. " - " .. result
 end
 
---- Reverse the last recorded battle
+--- Can this recorded battle be undone now? Only the latest can, but undoing it
+--- makes the one before it the latest.
+function Battle.canUndo(record)
+    local c = Store.campaign
+    return record.undo ~= nil and c.battles[#c.battles] == record
+end
+
+--- Take back what the last recorded battle changed. Purchases, honours and edits
+--- made since then stay.
 -- @return boolean, string
 function Battle.undoLast()
     local c = Store.campaign
-    local undo, record = c.undo, c.battles[#c.battles]
-    if not undo or not record or undo.battleId ~= record.id then return false, "There is no battle to undo." end
-    for id, before in pairs(undo.units) do
-        local owner = c.players[before.ownerId]
-        local current = c.units[id]
-        -- Leave units alone that were deleted since; bring back ones this battle destroyed.
-        if current and owner then
-            c.units[id] = before
-            if current.isFallen then table.insert(owner.orderOfBattle, id) end
+    local record = c.battles[#c.battles]
+    if not record or not Battle.canUndo(record) then return false, "There is no battle to undo." end
+    local undo, short = record.undo, {}
+    for id, change in pairs(undo.units) do
+        local u = c.units[id] -- nil when deleted since
+        local owner = u and c.players[u.ownerId]
+        if owner then
+            local t = u.combatTallies
+            t.battlesParticipated = math.max(0, t.battlesParticipated - 1)
+            t.unitsDestroyed = math.max(0, t.unitsDestroyed - (record.kills[id] or 0))
+            if record.destroyed[id] then t.timesDestroyed = math.max(0, t.timesDestroyed - 1) end
+            if change.scar then Progression.removeScar(u, change.scar) end
+            if change.honour then table.insert(u.battleHonours, math.min(change.honourAt, #u.battleHonours + 1), change.honour) end
+            if change.killed and u.isFallen then
+                u.isFallen = false
+                table.insert(owner.orderOfBattle, id)
+            end
+            u.experiencePoints = math.max(0, u.experiencePoints - (record.xp[id] or 0))
+            Progression.refreshRank(u, c.ruleset)
         end
     end
     for id, change in pairs(undo.players) do
@@ -352,17 +454,18 @@ function Battle.undoLast()
             p.battleTally = math.max(0, p.battleTally - 1)
             local tally = ({ win = "victories", loss = "losses", draw = "draws" })[change.result]
             p[tally] = math.max(0, p[tally] - 1)
-            Campaign.addRP(id, -change.rp)
+            if Campaign.addRP(id, -change.rp) ~= -change.rp then short[#short + 1] = p.name end
             Campaign.addCampaignPoints(id, -change.campaignPoints)
             for name, amount in pairs(change.resources) do Campaign.addResource(id, name, -amount) end
         end
     end
-    if undo.hex then Map.setController(undo.hex.key, undo.hex.controlledBy) end
+    if record.captured and Map.peek(record.hex).controlledBy == record.captured then
+        Map.setController(record.hex, c.players[undo.hexHolder or ""] and undo.hexHolder or nil)
+    end
     table.remove(c.battles)
     c.battleCount = (record.number or 1) - 1
-    c.undo = nil
     Campaign.log("battle", "Undid battle " .. (record.number or "?") .. ".")
-    return true, "The last battle was undone."
+    return true, "Battle " .. (record.number or "") .. " was undone." .. (#short > 0 and " " .. table.concat(short, " and ") .. " had already spent the RP from it." or "")
 end
 
 return Battle

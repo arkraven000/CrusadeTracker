@@ -21,12 +21,15 @@ App.register("rules", {
         ctx.view.rules = ctx.view.rules or {}
         local nodes = {
             Kit.row({ Kit.text("Based on " .. rules.name .. ". Changes apply from now on; recorded battles keep their results.", { size = 14, color = C.muted }),
-                ctx:button("Save for reuse", function() ctx:notify(Vault.exportRules(rules), true) end, { w = 140, size = 14 }) }, { h = 40 }),
+                ctx:button("Save for reuse", function() ctx:report(Vault.exportRules(rules)) end, { w = 140, size = 14 }) }, { h = 40 }),
         }
         for _, n in ipairs(RulesEditor.build(ctx, rules, ctx.view.rules, {
             readOnly = not organise,
             setField = function(key, value) return Campaign.setRule(key, value) end,
-            changed = function(key) if key == "resources" then Campaign.syncResources() end end,
+            changed = function(key, oldName, entry)
+                if oldName then Campaign.renameListEntry(key, oldName, entry) end
+                if key == "resources" then Campaign.syncResources() end
+            end,
         })) do nodes[#nodes + 1] = n end
         return nodes
     end,
@@ -38,20 +41,26 @@ function tabs.players(ctx)
     local organise, players, nodes = ctx:canOrganise(), Campaign.players(), {}
     nodes[1] = Kit.row({
         ctx:button("Add everyone seated", function()
-            local added = 0
+            local added, moved = 0, {}
             for _, seat in ipairs(Player.getPlayers()) do
                 if Library.find(Library.COLORS, seat.color) and not Campaign.playerForSeat(seat.color, seat.steam_id) then
-                    if Campaign.addPlayer({ name = seat.steam_name or seat.color, color = seat.color, steamId = seat.steam_id }) then added = added + 1 end
+                    local list, taken = Campaign.players(), false
+                    for _, p in ipairs(list) do taken = taken or p.color == seat.color end
+                    -- The seat's colour can belong to someone who is away tonight.
+                    local color = taken and Campaign.freeColor(list) or seat.color
+                    local p = Campaign.addPlayer({ name = seat.steam_name or seat.color, color = color, steamId = seat.steam_id })
+                    if p then added = added + 1 end
+                    if p and taken then moved[#moved + 1] = p.name .. " is " .. color end
                 end
             end
-            ctx:notify(added > 0 and "Added " .. Kit.count(added, "player") .. "." or "Everyone seated is already in the campaign.", added > 0)
+            ctx:notify(added > 0 and "Added " .. Kit.count(added, "player") .. "." .. (#moved > 0 and " " .. table.concat(moved, ", ") .. ", as the seat's colour is taken." or "") or "Everyone seated is already in the campaign.", added > 0)
         end, { w = 210, style = "primary", disabled = not organise }),
         ctx:button("Add a player", function() ctx:go("playerForm") end, { w = 150, disabled = not organise or #players >= #Library.COLORS }),
         Kit.space() }, { h = 36 })
     for _, p in ipairs(players) do
         nodes[#nodes + 1] = Kit.row({ Kit.seat(p, { w = 220, text = Kit.clip(p.name, 20) }), Kit.text(Kit.clip(p.faction ~= "" and p.faction or "No faction set", 36), { size = 14, color = C.muted }),
             ctx:button("Edit", function() ctx:go("playerForm", { playerId = p.id }) end, { w = 70, disabled = not ctx:canEdit(p.id) }),
-            ctx:button("Remove", function() ctx:confirm("Remove " .. p.name .. " and all their units from the campaign?", "Remove player", function() Vault.backup() Campaign.removePlayer(p.id) end) end, { w = 84, disabled = not organise }) },
+            ctx:button("Remove", function() ctx:confirm("Remove " .. p.name .. " and all their units from the campaign?", "Remove player", function() ctx:afterBackup(Vault.backup(), function() Campaign.removePlayer(p.id) end) end) end, { w = 84, disabled = not organise }) },
             { h = 38, pad = "12 8 2 2", color = C.card })
     end
     if #players == 0 then nodes[#nodes + 1] = Kit.text("No players yet.", { color = C.muted }) end
@@ -63,8 +72,8 @@ function tabs.data(ctx)
     local nodes = {
         Kit.text("The campaign is saved with the table. Save your game in Tabletop Simulator as usual to keep it.", { h = 24 }),
         Kit.row({ ctx:button("Export campaign", function() local ok, m = Vault.export() ctx:notify(m, ok) end),
-            ctx:button("Back up now", function() ctx:notify(Vault.backup() and "Backup written to the notebook." or "The backup could not be written.", true) end),
-            ctx:button("Write rosters", function() ctx:notify(Vault.writeRosters(), true) end) }, { h = 38 }),
+            ctx:button("Back up now", function() ctx:report(Vault.backup(), "The backup could not be written to the notebook.", "Backup written to the notebook.") end),
+            ctx:button("Write rosters", function() ctx:report(Vault.writeRosters()) end) }, { h = 38 }),
         Kit.text("All three go to tabs in the notebook, where you can read or copy them. A backup is also made after every battle.", { size = 14, color = C.muted, h = 24 }),
         Kit.row({ Kit.heading("Load from the notebook"), ctx:button("Make import tab", function() Vault.prepareImportTab() ctx:notify("Paste an export into the tab \"" .. Vault.IMPORT_TAB .. "\".", true) end, { w = 160 }) }, { h = 34 }),
     }
@@ -72,10 +81,14 @@ function tabs.data(ctx)
     for _, s in ipairs(saved) do
         nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }), Kit.text(s.title, { w = 150, size = 14, color = C.muted }),
             ctx:button("Load", function() ctx:confirm("Replace the current campaign with \"" .. s.name .. "\" (" .. Kit.count(s.battles, "battle") .. ")?", "Load it", function()
-                Vault.backup()
-                Store.set(s.campaign)
-                Campaign.log("campaign", "Campaign loaded from the notebook (" .. s.title .. ").")
-                App.resetViews()
+                -- Read it first: the backup may replace the very tab being loaded.
+                local loaded, reason = Vault.load(s.title)
+                if not loaded then return ctx:notify(reason) end
+                ctx:afterBackup(Vault.backup(), function()
+                    Store.set(loaded)
+                    Campaign.log("campaign", "Campaign loaded from the notebook (" .. s.title .. ").")
+                    App.resetViews()
+                end)
             end) end, { w = 80, disabled = not organise }) }, { h = 38, pad = "12 8 2 2", color = C.card })
     end
     if #saved == 0 then nodes[#nodes + 1] = Kit.text("Nothing saved there yet.", { color = C.muted }) end
@@ -95,26 +108,24 @@ function tabs.table(ctx)
             Kit.row({ Kit.text("Campaign name", { w = 140 }), ctx:input("name", { limit = 50 }) }, { h = 34 }),
             Kit.row({ Kit.text("Description", { w = 140 }), ctx:input("description", { limit = 140 }) }, { h = 34 }),
             Kit.row({ Kit.space(), ctx:button("Save", function()
-                if Utils.trim(f.name) == "" then return ctx:notify("The campaign needs a name.") end
-                c.name, c.description = Utils.trim(f.name), Utils.trim(f.description)
-                ctx:notify("Saved.", true)
+                ctx:report(Campaign.setDetails(f.name, f.description), "The campaign needs a name.", "Saved.")
             end, { w = 110, style = "primary", disabled = not organise }) }, { h = 34 }),
         }),
         Kit.card({
-            Kit.row({ Kit.heading("Who can make changes?"), ctx:choice({ { false, "Everyone" }, { true, "Locked" } }, c.settings.locked, function(v) c.settings.locked = v end, { w = 220 }) }, { h = 34 }),
-            Kit.text(c.settings.locked and "Players can change only their own force and record their own battles. The host, promoted players and the game master can change everything."
+            Kit.row({ Kit.heading("Who can make changes?"), ctx:choice({ { false, "Everyone" }, { true, "Locked" } }, c.settings.locked, function(v) if App.isOrganiser(ctx.color) then Campaign.setLocked(v) end end, { w = 220, disabled = not App.isOrganiser(ctx.color) }) }, { h = 34 }),
+            Kit.text(c.settings.locked and "Players can change only their own force and record their own battles. The host and promoted players can change everything."
                 or "Everyone at the table can change everything.", { h = 40, top = true, color = C.muted }),
             App.isOrganiser(ctx.color) and Kit.space({ h = 1 }) or Kit.text("Only the host can change this.", { size = 14, color = C.muted }),
         }),
         Kit.card({
             Kit.heading("End this campaign"),
-            Kit.text("Writes an export to the notebook first, then clears the tracker so a new campaign can start.", { color = C.muted }),
+            Kit.text("Keeps a copy in the notebook first, then clears the tracker so a new campaign can start.", { color = C.muted }),
             Kit.row({ ctx:button("End campaign", function()
-                ctx:confirm("End \"" .. c.name .. "\"? An export stays in the notebook tab \"" .. Vault.EXPORT_TAB .. "\".", "End campaign", function()
-                    local ok, message = Vault.export()
-                    if not ok then return ctx:notify(message) end
-                    Store.set(nil)
-                    App.resetViews()
+                ctx:confirm("End \"" .. c.name .. "\"? A copy stays in the notebook, in a tab of its own.", "End campaign", function()
+                    ctx:afterBackup(Vault.archive(), function()
+                        Store.set(nil)
+                        App.resetViews()
+                    end)
                 end)
             end, { w = 160, style = "danger", disabled = not App.isOrganiser(ctx.color) }), Kit.space() }, { h = 34 }),
         }),
@@ -134,7 +145,7 @@ App.register("settings", {
 })
 
 App.register("playerForm", {
-    section = "forces",
+    section = "forces", edits = true,
     title = function(ctx) return ctx.params.playerId and "Edit force" or "Add a player" end,
     build = function(ctx)
         local f, p = ctx.form, Store.campaign.players[ctx.params.playerId or ""]

@@ -36,6 +36,14 @@ function Kit.safe(s)
     return (s:gsub("[%z\1-\31]", " "))
 end
 
+--- Turn the lookalikes from Kit.safe back into what was typed
+function Kit.restore(s)
+    return (tostring(s or ""):gsub("＆", "&"):gsub("‹", "<"):gsub("›", ">"):gsub("“", '"'):gsub("”", '"'))
+end
+
+-- TTS runs MoonSharp, where strings may count characters instead of bytes.
+local CHARACTERS = #"é" == 1
+
 --- Shorten text to a number of characters, without splitting a UTF-8 character
 function Kit.clip(s, max)
     s = tostring(s or "")
@@ -44,7 +52,7 @@ function Kit.clip(s, max)
         count = count + 1
         if count > max then return s:sub(1, i - 1):gsub("%s+$", "") .. "…" end
         local b = s:byte(i)
-        i = i + (b < 0x80 and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4)
+        i = i + ((CHARACTERS or b < 0x80) and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4)
     end
     return s
 end

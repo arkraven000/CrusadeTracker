@@ -21,7 +21,9 @@ local function restoreList(ctx)
             Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }),
             Kit.text(s.title, { w = 170, color = Kit.COLOR.muted, size = 14 }),
             ctx:button("Load", function()
-                Store.set(s.campaign)
+                local loaded, reason = Vault.load(s.title)
+                if not loaded then return ctx:notify(reason) end
+                Store.set(loaded)
                 Campaign.log("campaign", "Campaign loaded from the notebook (" .. s.title .. ").")
                 App.resetViews()
             end, { w = 90, style = "good", disabled = Store.loadError and not App.isOrganiser(ctx.color) or false }),
@@ -56,25 +58,17 @@ App.register("welcome", {
             Kit.text("Track a Crusade campaign from first muster to last battle.", { size = 20, bold = true, h = 30 }),
             Kit.text("Rosters, experience, honours, scars, requisitions, battles and the map are saved with this table, so statistics build up from session to session.",
                 { h = 44, color = Kit.COLOR.muted, size = 16 }),
-            Kit.row({ ctx:button("Start a campaign", function() ctx:go("setup") end, { w = 260, h = 48, style = "primary", bold = true, size = 18 }), Kit.space() }, { h = 48 }),
+            Kit.row({ ctx:button("Start a campaign", function() Vault.prepareImportTab() ctx:go("setup") end, { w = 260, h = 48, style = "primary", bold = true, size = 18 }), Kit.space() }, { h = 48 }),
             Kit.space({ h = 20 }),
             Kit.heading("Continue a campaign from another table"),
-            Kit.text("Open the notebook, paste an export into the tab \"" .. Vault.IMPORT_TAB .. "\", then press Check again.", { h = 24, color = Kit.COLOR.muted }),
+            Kit.text("Press Make import tab, paste an export into the notebook tab \"" .. Vault.IMPORT_TAB .. "\", then press Check again.", { h = 24, color = Kit.COLOR.muted }),
         }
         for _, n in ipairs(restoreList(ctx)) do nodes[#nodes + 1] = n end
-        nodes[#nodes + 1] = Kit.row({ ctx:button("Check again", function() Vault.prepareImportTab() end, { w = 160 }), Kit.space() }, { h = 34 })
+        nodes[#nodes + 1] = Kit.row({ ctx:button("Make import tab", function() Vault.prepareImportTab() ctx:notify("The notebook now has a tab \"" .. Vault.IMPORT_TAB .. "\".", true) end, { w = 160 }),
+            ctx:button("Check again", function() end, { w = 160 }), Kit.space() }, { h = 34 })
         return nodes
     end,
 })
-
-local function freeColor(players)
-    for _, c in ipairs(Library.COLORS) do
-        local used = false
-        for _, p in ipairs(players) do used = used or p.color == c.name end
-        if not used then return c.name end
-    end
-    return nil
-end
 
 local function start(form)
     form.step, form.name, form.description, form.players = 1, "", "", {}
@@ -106,6 +100,7 @@ steps[1] = function(ctx, form)
                     form.presetId = p.id
                     form.rules = p.rules and Utils.deepCopy(p.rules) or Ruleset.create(p.id)
                     form.editor = {}
+                    for _, q in ipairs(form.players) do if not form.rules.teams[q.team or 0] then q.team = nil end end
                 end, { style = p.id == form.presetId and "active" or "normal", bold = p.id == form.presetId, h = 44 })
             else
                 cells[#cells + 1] = Kit.space()
@@ -133,7 +128,7 @@ steps[2] = function(ctx, form)
             ctx:notify(added > 0 and "Added " .. Kit.count(added, "player") .. "." or "Everyone seated is already listed.", added > 0)
         end, { style = "primary", w = 210 }),
         ctx:button("Add a player", function()
-            local color = freeColor(form.players)
+            local color = Campaign.freeColor(form.players)
             if color then form.players[#form.players + 1] = { name = "", color = color, faction = "" } end
         end, { w = 150, disabled = #form.players >= #Library.COLORS }),
         Kit.text("Up to 10. More can join later.", { color = Kit.COLOR.muted }),

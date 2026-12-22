@@ -32,9 +32,8 @@ local NAV = {
 -- @param screen table { title = string|function(ctx), build = function(ctx) -> array of nodes, public = usable without a campaign }
 function App.register(name, screen) App.screens[name] = screen end
 
---- Is this seat allowed to run the campaign (host, promoted, or game master)?
+--- Is this seat allowed to run the campaign (host or promoted)?
 function App.isOrganiser(color)
-    if color == "Black" then return true end
     local p = Player[color]
     return p ~= nil and (p.host or p.admin or p.promoted) and true or false
 end
@@ -45,10 +44,12 @@ local Context = {}
 Context.__index = Context
 
 --- Clickable button. fn runs on click; the window redraws afterwards.
+-- Until then the window ignores further clicks, so a double click cannot buy or
+-- save twice. o.again = true allows quick repeats (counters).
 function Context:button(label, fn, o)
     local node = Kit.button(label, o)
     self.sig[#self.sig + 1] = node.attributes.text .. node.attributes.interactable
-    if not (o and o.disabled) then self.buttons[#self.buttons + 1] = { node = node, fn = fn } end
+    if not (o and o.disabled) then self.buttons[#self.buttons + 1] = { node = node, fn = fn, again = o and o.again } end
     return node
 end
 
@@ -57,11 +58,19 @@ function Context:input(key, o)
     o = o or {}
     local form = o.form or self.form
     local node = Kit.input(form[key], o)
-    local id = "ctIn_" .. self.color .. "_" .. (self.view.screen .. "_" .. (o.id or key)):gsub("[^%w]", "_")
+    -- A cleared form gets new ids, so a late event from the old field cannot refill it.
+    local v = self.view
+    if v.boundForm ~= v.form then v.boundForm, v.formSerial = v.form, (v.formSerial or 0) + 1 end
+    local id = "ctIn_" .. self.color .. "_" .. v.formSerial .. "_" .. (self.view.screen .. "_" .. (o.id or key)):gsub("[^%w]", "_")
+    local shown = node.attributes.text
     node.attributes.id = id
     node.attributes.onValueChanged = App.prefix .. "crusadeTrackerInput"
     node.attributes.onEndEdit = App.prefix .. "crusadeTrackerInput"
-    App.inputs[id] = { color = self.color, fn = function(value) form[key] = value end }
+    App.inputs[id] = { color = self.color, fn = function(value)
+        -- TTS also reports a field nobody edited; what it shows is not quite what was typed (Kit.safe).
+        if value == shown then return end
+        shown, form[key] = nil, Kit.restore(value)
+    end }
     return node
 end
 
@@ -70,9 +79,9 @@ function Context:stepper(value, change, o)
     o = o or {}
     local step, size = o.step or 1, o.bw or 34
     return Kit.row({
-        self:button("-", function() change(-step) end, { w = size, h = o.h, disabled = o.disabled or (o.min and value <= o.min) }),
+        self:button("-", function() change(-step) end, { again = true, w = size, h = o.h, disabled = o.disabled or (o.min and value <= o.min) }),
         Kit.text(o.text or value, { align = "Center", bold = true, w = o.vw, h = o.h }),
-        self:button("+", function() change(step) end, { w = size, h = o.h, disabled = o.disabled or (o.max and value >= o.max) }),
+        self:button("+", function() change(step) end, { again = true, w = size, h = o.h, disabled = o.disabled or (o.max and value >= o.max) }),
     }, { h = o.h or 34, w = o.w, flex = o.flex, spacing = 2 })
 end
 
@@ -82,7 +91,7 @@ function Context:choice(options, current, pick, o)
     local cells = {}
     for _, opt in ipairs(options) do
         cells[#cells + 1] = self:button(opt[2], function() pick(opt[1]) end,
-            { style = opt[1] == current and "active" or "normal", bold = opt[1] == current, size = o.size, h = o.h, w = o.bw })
+            { style = opt[1] == current and "active" or "normal", bold = opt[1] == current, size = o.size, h = o.h, w = o.bw, disabled = o.disabled })
     end
     if o.bw then cells[#cells + 1] = Kit.space() end
     return Kit.row(cells, { h = o.h or 34, spacing = o.spacing or 4, w = o.w, flex = o.flex })
@@ -176,9 +185,14 @@ end
 
 -- Windows ---------------------------------------------------------------------------
 
+local function steamIdAt(color)
+    local seat = Player[color]
+    return seat and seat.seated and seat.steam_id or nil
+end
+
 local function view(color)
     if not App.views[color] then
-        App.views[color] = { open = false, screen = "dashboard", params = {}, form = {}, stack = {}, pages = {}, dock = "MiddleCenter", serial = 0 }
+        App.views[color] = { steamId = steamIdAt(color), open = false, screen = "dashboard", params = {}, form = {}, stack = {}, pages = {}, dock = "MiddleCenter", serial = 0 }
     end
     return App.views[color]
 end
@@ -196,9 +210,23 @@ end
 
 --- Open or close a seat's window
 function App.toggle(color)
+    if color == "Grey" then
+        -- Every spectator is Grey, so they would all share one window.
+        broadcastToColor("Take a seat to use the Crusade Tracker.", "Grey", { 1, 0.85, 0.5 })
+        return
+    end
+    -- A window belongs to the person who opened it, not to whoever sits there next.
+    if App.views[color] and App.views[color].steamId ~= steamIdAt(color) then App.views[color] = nil end
     local v = view(color)
     v.open = not v.open
     App.requestRender(color)
+end
+
+--- Run something only once a backup is safely in the notebook, or on the
+--- player's say-so when it could not be written.
+function Context:afterBackup(written, fn)
+    if written then return fn() end
+    self:confirm("The backup could not be written to the notebook, so this could not be reversed. Continue anyway?", "Continue anyway", fn)
 end
 
 --- Return every window to a valid screen after the campaign is swapped
@@ -215,10 +243,25 @@ local function currentScreen(v)
     return screen or App.screens.dashboard, v.screen
 end
 
+-- Screens with `edits` change one force. Checked on every redraw, because the
+-- campaign can be locked while such a screen is open.
+local function locked(ctx, screen)
+    if not screen.edits or not Store.campaign then return false end
+    local unit = Store.campaign.units[ctx.params.unitId or ""]
+    local owner = unit and unit.ownerId or ctx.params.playerId
+    if owner then return not ctx:canEdit(owner) end
+    return not ctx:canOrganise()
+end
+
 local function buildWindow(color, v)
     local ctx = setmetatable({ color = color, view = v, form = v.form, params = v.params, buttons = {}, sig = {} }, Context)
     local screen, name = currentScreen(v)
-    local ok, body = pcall(screen.build, ctx)
+    local ok, body
+    if locked(ctx, screen) then
+        ok, body = true, { Kit.text("The campaign is locked, so you can only change your own force.", { h = 30 }) }
+    else
+        ok, body = pcall(screen.build, ctx)
+    end
     if not ok then
         log("Crusade Tracker: " .. name .. " screen failed: " .. tostring(body))
         ctx.buttons = {}
@@ -277,7 +320,7 @@ local function buildWindow(color, v)
         local id = "ctBtn_" .. color .. "_" .. v.serial .. "_" .. i
         b.node.attributes.id = id
         b.node.attributes.onClick = App.prefix .. "crusadeTrackerClick"
-        App.clicks[id] = { color = color, fn = b.fn }
+        App.clicks[id] = { color = color, fn = b.fn, again = b.again }
     end
     return { tag = "VerticalLayout", children = parts, attributes = {
         id = "ctWindow_" .. color, visibility = color, width = WIDTH, height = HEIGHT, rectAlignment = v.dock,
@@ -289,6 +332,10 @@ end
 --- Build the complete UI tree
 function App.build()
     App.clicks, App.inputs = {}, {}
+    if App.locate then App.prefix = App.locate() end
+    for color, v in pairs(App.views) do
+        if v.steamId ~= steamIdAt(color) then App.views[color] = nil end -- they left the seat
+    end
     local children = {}
     local waiting = Store.campaign and #Campaign.unitsAwaitingHonours() or 0
     children[1] = { tag = "Button", attributes = {
@@ -302,23 +349,30 @@ function App.build()
     return { tag = "Panel", attributes = { id = ROOT, raycastTarget = "false" }, children = children }
 end
 
--- Everything on screen that is not ours, so other mods keep their UI.
+-- Everything on screen that is not ours, so other mods keep their UI. While TTS
+-- is still applying an update it reports the old UI, so use the last good copy.
+local lastHost
 local function hostTree()
+    if UI.loading and lastHost then return lastHost end
     local tree = {}
     for _, node in ipairs(UI.getXmlTable() or {}) do
         if not (node.attributes and node.attributes.id == ROOT) then tree[#tree + 1] = node end
     end
+    lastHost = tree
     return tree
 end
 
-local function flush()
-    if UI.loading then
-        Wait.frames(flush, 2)
+-- tries: a host image that never loads could keep UI.loading set for ever, so
+-- stop waiting after about five seconds.
+local function flush(tries)
+    tries = tries or 0
+    if UI.loading and tries < 150 then
+        Wait.frames(function() flush(tries + 1) end, 2)
         return
     end
     pending = false
     if removed then return end
-    local tree = hostTree()
+    local tree = { unpack(hostTree()) }
     tree[#tree + 1] = App.build()
     UI.setXmlTable(tree)
     if App.afterRender then App.afterRender() end
@@ -326,7 +380,7 @@ end
 
 --- Redraw soon; any number of requests in a frame cost one update.
 -- Replacing the UI drops keyboard focus, so while another seat is typing the
--- update waits for a pause of a second (at most three).
+-- update waits for a short pause (at most a second and a half).
 -- @param color string|nil Seat the update is for
 function App.requestRender(color)
     if pending then return end
@@ -335,7 +389,7 @@ function App.requestRender(color)
     local function attempt()
         local now = Time.time
         for seat, at in pairs(typing) do
-            if seat ~= color and now - at < 1 and now - started < 3 then
+            if seat ~= color and now - at < 0.7 and now - started < 1.5 then
                 Wait.frames(attempt, 15)
                 return
             end
@@ -359,6 +413,11 @@ function App.onClick(player, id)
     if not action or action.color ~= player.color then return end
     local v = view(player.color)
     v.notice = nil
+    if not action.again then
+        for other, a in pairs(App.clicks) do
+            if a.color == player.color then App.clicks[other] = nil end
+        end
+    end
     local ok, err = pcall(action.fn)
     if not ok then
         log("Crusade Tracker: action failed: " .. tostring(err))
@@ -375,6 +434,7 @@ function App.onInput(player, value, id)
     if input and input.color == player.color then
         typing[player.color] = Time.time
         input.fn(value)
+        Store.touch() -- battle drafts live in the campaign
     end
 end
 

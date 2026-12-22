@@ -29,7 +29,7 @@ Official docs: <https://api.tabletopsimulator.com/>
 - **Lua version**: 5.1 only. No `goto`, no bitwise operators, no
   `table.pack`/`table.unpack` (use `unpack()` instead).
 - **No file I/O**: The Lua sandbox has no `io` or `os.execute`. All
-  persistence must go through TTS Notebook objects or `onSave`/`onLoad`.
+  persistence goes through `onSave`/`onLoad` or notebook tabs (`Notes`).
 - **No external libraries**: No LuaRocks, no FFI. Use TTS built-in
   `JSON.encode()`/`JSON.decode()` for JSON handling.
 - **Global namespace is shared**: All global scripts share one Lua state.
@@ -87,8 +87,8 @@ end
 ```
 
 **Key rule**: `onSave()` must return a **string**. TTS passes this string
-back to `onLoad()` on the next load. Keep it lightweight -- store only
-references (like notebook GUIDs) rather than full campaign data.
+back to `onLoad()` on the next load. It runs about every 10 seconds for the
+rewind history, so cache the encoded text and rebuild it only after a change.
 
 ---
 
@@ -436,54 +436,24 @@ end
 2. TTS stores that string in the save file.
 3. On load, TTS calls `onLoad(saved_data)` with the stored string.
 
-This is lightweight storage meant for small state. For large data, use
-**Notebook objects**.
+CrusadeTracker keeps the whole campaign here (about 100 KB for a busy
+six-player campaign).
 
-### Notebook Objects
+### Notebook tabs
 
-TTS Notebook objects are persistent in-game objects that hold named tabs of
-text content. They survive save/load cycles.
+There is no spawnable "Notebook" object. The game has one notebook, reached
+through `Notes`, and tab indexes start at 0:
 
 ```lua
--- Create a notebook
-local params = {
-    type = "Notebook"
-}
-local notebook = spawnObject(params)
-
--- After spawning (async), add a tab:
-notebook.addNotebookTab({
-    title = "Campaign Data",
-    body  = JSON.encode(campaignState),
-    color = "Grey"
-})
-
--- Read a tab:
-local tabs = notebook.getNotebookTabs()
-for _, tab in ipairs(tabs) do
-    if tab.title == "Campaign Data" then
-        local data = JSON.decode(tab.body)
-    end
-end
-
--- Update a tab:
-notebook.editNotebookTab({
-    index = 0,   -- 0-based tab index
-    title = "Campaign Data",
-    body  = JSON.encode(updatedState)
-})
+local index = Notes.addNotebookTab({ title = "Crusade Export", body = text, color = "Grey" })
+for _, tab in ipairs(Notes.getNotebookTabs()) do print(tab.index, tab.title) end
+Notes.editNotebookTab({ index = index, title = "Crusade Export", body = newText })
+Notes.removeNotebookTab(index)
 ```
 
-**CrusadeTracker's approach**: Store only notebook GUIDs in the `onSave`
-return string. Store all actual campaign data in 5 purpose-specific
-notebooks (Core, Map, Units, History, Resources). This keeps the TTS save
-string small and organizes data by domain.
-
-### Backup Strategy
-
-- Autosave every N minutes using `Wait.time()` with repeat (`-1`).
-- Rolling backups stored as extra notebook tabs.
-- On load failure, attempt recovery from the latest backup tab.
+Players can rename, edit and delete tabs, so find a tab by title every time and
+treat its text as untrusted. CrusadeTracker uses tabs only for backups, exports
+and pasted lists.
 
 ---
 
@@ -525,10 +495,10 @@ end)
 
 ```lua
 spawnObject({
-    type = "Notebook",
+    type = "BlockSquare",
     callback_function = function(spawned)
         -- spawned is the new object, now ready
-        spawned.addNotebookTab({ title = "Data", body = "{}" })
+        spawned.setName("Marker")
     end
 })
 ```
@@ -578,13 +548,10 @@ not-yet-ready object returns nil or causes errors.
 
 - **`onSave` must return a string**: Returning nil or a table will silently
   fail.
-- **Notebook object spawning is async**: Do not attempt to write to a
-  notebook immediately after spawning it. Use the spawn callback or
-  `Wait.frames()`.
 - **Undo triggers onLoad**: TTS undo reloads from the last checkpoint.
   Ensure `onLoad` can handle being called multiple times in a session.
 - **No file I/O**: Cannot read or write files. All data goes through
-  `onSave`/`onLoad` or Notebook objects.
+  `onSave`/`onLoad` or notebook tabs.
 
 ### Performance
 
@@ -592,8 +559,6 @@ not-yet-ready object returns nil or causes errors.
   `Wait.time()` for periodic tasks.
 - **Minimize `setXml` calls**: Each call triggers a full UI rebuild. Prefer
   `setAttribute` for small changes.
-- **Cache notebook reads**: Reading notebook tabs involves object property
-  access. Cache results and only re-read when data changes.
 - **Limit `broadcastToAll` frequency**: Rapid broadcasts flood the chat log
   and can distract players.
 
@@ -601,126 +566,8 @@ not-yet-ready object returns nil or causes errors.
 
 ## Patterns Used in CrusadeTracker
 
-### Single Global Event Handler
-
-All XML elements route through one global function:
-
-```xml
-<Button id="mainMenu_newCampaign" onClick="onUIButtonClick">New Campaign</Button>
-<InputField id="campaignSetup_nameInput" onValueChanged="onUIButtonClick" />
-```
-
-```lua
--- Global.lua
-function onUIButtonClick(player, value, id)
-    UICore.onButtonClick(player, value, id)
-end
-```
-
-UICore then dispatches based on the `id` prefix:
-
-```lua
--- UICore.lua
-function UICore.onButtonClick(player, value, id)
-    if string.match(id, "^mainMenu_") then
-        UICore.handleMainMenuClick(player, value, id)
-    elseif string.match(id, "^campaignSetup_") then
-        UICore.handleCampaignSetupClick(player, value, id)
-    -- ... more prefixes
-    end
-end
-```
-
-**Rationale**: TTS XML `onClick` can only reference flat global function
-names (no dots, no module paths). A single entry point keeps the global
-namespace clean and centralizes routing.
-
-### Panel Visibility Management
-
-```lua
-function UICore.showPanel(panelName)
-    UICore.hideAllPanels()
-    UICore.panels[panelName] = true
-    UICore.activePanel = panelName
-    UI.setAttribute(panelName .. "Panel", "active", "true")
-end
-```
-
-Convention: XML panel IDs are `<name>Panel` (e.g., `mainMenuPanel`,
-`campaignSetupPanel`). Lua refers to them by the short name (e.g.,
-`"mainMenu"`, `"campaignSetup"`).
-
-### Dynamic Content via get-modify-set Pattern
-
-For wizard-style UIs where content changes between steps, build Lua tables
-and inject them using the get-modify-set pattern (since `UI.setXmlTable`
-replaces the entire UI, NOT a specific element):
-
-```lua
-local newChildren = {
-    {
-        tag = "VerticalLayout",
-        attributes = { spacing = "8" },
-        children = {
-            { tag = "Text", attributes = { text = "Step Title" } },
-            { tag = "InputField", attributes = {
-                id = "myInput",
-                onValueChanged = "onUIButtonClick",
-                preferredHeight = "35"
-            } }
-        }
-    }
-}
-
--- Get full UI, find target element, replace children, set full UI back
-local fullXml = UI.getXmlTable()
-replaceChildren(fullXml, "setupContentArea", newChildren)
-UI.setXmlTable(fullXml)
-```
-
-This replaces the children of `setupContentArea` with the new tree. Used
-in `CampaignSetup.renderStepContent()` and `UICore.renderList()`.
-
-**Note**: Dynamically created `InputField` elements should include
-`preferredHeight` to ensure proper sizing inside `VerticalLayout`.
-
-### Module Registration
-
-UI modules are registered with UICore so click events can be delegated:
-
-```lua
--- Global.lua
-UICore.registerModule("campaignSetup", CampaignSetup)
-
--- UICore.lua delegates to the registered module:
-function UICore.handleCampaignSetupClick(player, value, id)
-    if UICore.campaignSetupModule then
-        UICore.campaignSetupModule.handleClick(player, value, id)
-    end
-end
-```
-
-### Async Campaign Creation
-
-Campaign creation involves async notebook spawning. The pattern is:
-
-```lua
-function completeCampaignSetup(wizardData)
-    local campaign = CampaignSetup.createCampaign()  -- sync
-    CrusadeCampaign = campaign
-
-    Notebook.createCampaignNotebooks(campaign.name, function(guids)
-        -- This callback fires after all 5 notebooks are spawned
-        NotebookGUIDs = guids
-        SaveLoad.saveCampaign(CrusadeCampaign, NotebookGUIDs, true)
-        createMainUI()
-        startAutosaveTimer()
-    end)
-end
-```
-
-All post-creation work happens inside the callback to guarantee notebooks
-exist before saving.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the tracker applies all this: one
+render path, action closures instead of id parsing, and state in `onSave`.
 
 ---
 

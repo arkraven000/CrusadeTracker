@@ -102,14 +102,20 @@ local function stripBullet(line)
 end
 
 local function parseText(text)
-    local result, section, current = { units = {} }, nil, nil
+    local result, section, current, titleLike, inSection = { units = {} }, nil, nil, false, false
     local function finish()
         if not current then return end
+        if current.isTitle then
+            current = nil
+            return
+        end
         current.unit.equipment = table.concat(current.gear, ", ")
         if not current.unit.modelCount then
             current.unit.modelCount = current.nested and current.outer > 0 and current.outer or 1
         end
         result.units[#result.units + 1] = current.unit
+        -- The first line of an app export, "My army (1995 points)", looks like a unit.
+        if #result.units == 1 and not current.section and not current.listed then titleLike = true end
         current = nil
     end
     for raw in (text:gsub("\r", "") .. "\n"):gmatch("(.-)\n") do
@@ -120,8 +126,8 @@ local function parseText(text)
             -- blank lines carry no meaning
         elseif not bullet and (SECTIONS[heading] or heading == "OTHER DATASHEETS" or heading == "DEDICATED TRANSPORTS" or heading == "ALLIED UNITS" or line:sub(1, 1) == "#") then
             finish()
-            section = SECTIONS[heading]
-        elseif head and not bullet and head ~= "" and not head:match("^Strike Force") and not head:match("^Incursion") and not head:match("^Onslaught") and not head:match("^Enhancement") then
+            section, inSection = SECTIONS[heading], true
+        elseif head and not bullet and head ~= "" and not head:match("^Strike Force") and not head:match("^Incursion") and not head:match("^Onslaught") and not head:match("^Combat Patrol") and not head:match("^Enhancement") then
             finish()
             local name, isChar = head, section == "character" or section == "epic"
             local tagged = name:match("^Char%d+:%s*(.+)$")
@@ -130,9 +136,13 @@ local function parseText(text)
             local unit = { name = bare or name, unitType = bare or name, pointsCost = tonumber((points:gsub("[,%.]", ""))) or 0,
                            isCharacter = isChar, isEpicHero = section == "epic", isBattleline = section == "battleline" }
             if count then unit.modelCount = tonumber(count) end
-            current = { unit = unit, gear = {}, outer = 0, nested = false }
+            current = { unit = unit, isTitle = false, gear = {}, outer = 0, nested = false, section = inSection, listed = rest ~= "" }
             if rest ~= "" then current.gear[1] = rest end
+        elseif head and not bullet and not head:match("^Enhancement") then
+            -- "Strike Force (2000 points)": only the army's title comes before it.
+            if current and #result.units == 0 and not inSection then current.isTitle = true end
         elseif current then
+            current.listed = current.listed or bullet ~= nil
             local enhancement = line:match("^Enhancements?:%s*(.+)$")
             if enhancement then
                 local cost = tonumber(enhancement:match("%+(%d+)") or 0)
@@ -150,11 +160,11 @@ local function parseText(text)
         end
     end
     finish()
-    -- The title line of an app export looks like a unit worth the whole army.
-    if #result.units > 2 then
+    -- It is the title only if it is worth about as much as everything after it.
+    if titleLike and #result.units > 1 then
         local total = 0
-        for i = 2, #result.units do total = total + result.units[i].pointsCost end
-        if result.units[1].pointsCost >= total * 0.8 then table.remove(result.units, 1) end
+        for n = 2, #result.units do total = total + result.units[n].pointsCost end
+        if math.abs(result.units[1].pointsCost - total) <= total * 0.05 then table.remove(result.units, 1) end
     end
     if #result.units == 0 then return nil, "No units were found. Each unit needs its points, e.g. \"Captain (80 pts)\"." end
     return result

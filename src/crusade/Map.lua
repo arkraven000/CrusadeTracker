@@ -8,6 +8,7 @@ local Store = require("src/core/Store")
 local Utils = require("src/core/Utils")
 local Library = require("src/rules/Library")
 local DataModel = require("src/core/DataModel")
+local Campaign = require("src/crusade/Campaign")
 
 local Map = {}
 
@@ -65,6 +66,21 @@ function Map.setController(key, playerId)
     Store.touch()
 end
 
+--- Name a hex
+function Map.rename(key, name)
+    local before = Map.label(key)
+    Map.hex(key).name = Utils.trim(name)
+    if Map.label(key) ~= before then Campaign.log("campaign", before .. " is now " .. Map.label(key) .. ".") end
+end
+
+--- Take a hex out of play or put it back
+function Map.setActive(key, active)
+    local hex = Map.hex(key)
+    hex.active = active
+    if not active then hex.controlledBy = nil end
+    Campaign.log("campaign", Map.label(key) .. (active and " is back in play." or " is out of play."))
+end
+
 --- Number of hexes a player holds
 function Map.held(playerId)
     local n = 0
@@ -74,20 +90,30 @@ function Map.held(playerId)
     return n
 end
 
---- Move a player's army token
+--- Has this army used its move this round?
+function Map.hasMoved(player) return player.movedRound == Store.campaign.currentPhase end
+
+--- Move a player's army token. The first placement is free; after that an army
+--- moves once a round, to a neighbouring hex (unless the ruleset allows any move).
 -- @param playerId string Player id
 -- @param key string Destination
+-- @param force boolean Ignore the limits (an organiser allows it, or corrects a mistake)
 -- @return boolean, string
-function Map.move(playerId, key)
+function Map.move(playerId, key, force)
     local c = Store.campaign
     local p = c.players[playerId]
     if not Map.playable(key) then return false, "That hex is out of play." end
-    if p.mapHex and Map.playable(p.mapHex) and c.ruleset.adjacentMoves == 1 and p.mapHex ~= key
-        and not Utils.indexOf(Map.neighbours(p.mapHex), key) then
-        return false, "Armies move one hex at a time. " .. p.name .. " is at " .. Map.label(p.mapHex) .. "."
+    if p.mapHex == key then return true end
+    local placed = p.mapHex ~= nil and Map.playable(p.mapHex)
+    if placed and c.ruleset.adjacentMoves == 1 and not force then
+        if Map.hasMoved(p) then return false, p.name .. "'s army has already moved this round." end
+        if not Utils.indexOf(Map.neighbours(p.mapHex), key) then
+            return false, "Armies move one hex at a time. " .. p.name .. " is at " .. Map.label(p.mapHex) .. "."
+        end
     end
+    if placed then p.movedRound = c.currentPhase end
+    Campaign.log("campaign", p.name .. "'s army " .. (placed and "moves from " .. Map.label(p.mapHex) .. " to " or "musters at ") .. Map.label(key) .. ".")
     p.mapHex = key
-    Store.touch()
     return true
 end
 
@@ -101,25 +127,53 @@ function Map.armiesAt(key)
     return list
 end
 
---- Matchups implied by the map: opponents in the same hex first, then adjacent
---- ones. Each army is paired at most once.
--- @return table Array of { a = player, b = player, hex = key, contact = "same"|"adjacent" }
+--- Have two players already fought each other this round?
+function Map.played(idA, idB)
+    local c = Store.campaign
+    for _, b in ipairs(c.battles) do
+        if b.phase == c.currentPhase then
+            local found = 0
+            for _, p in ipairs(b.participants) do if p.playerId == idA or p.playerId == idB then found = found + 1 end end
+            if found == 2 then return true end
+        end
+    end
+    return false
+end
+
+-- The largest set of pairs in which each player appears at most once.
+local function bestPairs(players, touching)
+    local first = table.remove(players, 1)
+    if not first then return {} end
+    local best = bestPairs({ unpack(players) }, touching) -- first sits out
+    for i, other in ipairs(players) do
+        if touching(first, other) then
+            local rest = { unpack(players) }
+            table.remove(rest, i)
+            local pairsFound = bestPairs(rest, touching)
+            if #pairsFound + 1 > #best then
+                table.insert(pairsFound, 1, { first, other })
+                best = pairsFound
+            end
+        end
+    end
+    return best
+end
+
+--- Matchups implied by the map: opponents in the same hex first, then as many
+--- neighbouring pairs as possible. Each army is paired at most once.
+-- @return table Array of { a = player, b = player, hex = key, contact = "same"|"adjacent", played = boolean }
 function Map.matchups()
-    local players, used, list = {}, {}, {}
-    for _, p in pairs(Store.campaign.players) do
+    local players, list = {}, {}
+    for _, p in ipairs(Campaign.players()) do
         if p.mapHex and Map.playable(p.mapHex) then players[#players + 1] = p end
     end
-    table.sort(players, function(a, b) return a.id < b.id end)
     local function pass(contact, touching)
-        for i, a in ipairs(players) do
-            for j = i + 1, #players do
-                local b = players[j]
-                local allied = a.allianceId ~= nil and a.allianceId == b.allianceId
-                if not used[a.id] and not used[b.id] and not allied and touching(a, b) then
-                    used[a.id], used[b.id] = true, true
-                    list[#list + 1] = { a = a, b = b, hex = b.mapHex, contact = contact }
-                end
-            end
+        local found = bestPairs({ unpack(players) }, function(a, b) return not Campaign.sameTeam(a.id, b.id) and touching(a, b) end)
+        for _, pair in ipairs(found) do
+            local a, b = pair[1], pair[2]
+            Utils.removeValue(players, a)
+            Utils.removeValue(players, b)
+            list[#list + 1] = { a = a, b = b, hex = b.mapHex, contact = contact, played = Map.played(a.id, b.id) }
         end
     end
     pass("same", function(a, b) return a.mapHex == b.mapHex end)
@@ -129,6 +183,16 @@ end
 
 local function rgb(hex)
     return { tonumber(hex:sub(2, 3), 16) / 255, tonumber(hex:sub(4, 5), 16) / 255, tonumber(hex:sub(6, 7), 16) / 255 }
+end
+
+--- What the drawing shows, to tell when it has to be redrawn
+-- @return table
+function Map.drawing()
+    local c = Store.campaign
+    local seen = { size = { c.ruleset.map.width, c.ruleset.map.height }, hexes = {}, armies = {} }
+    for key, hex in pairs(c.hexes) do seen.hexes[key] = { hex.active, hex.controlledBy or "" } end
+    for id, p in pairs(c.players) do seen.armies[id] = { p.mapHex or "", p.color } end
+    return seen
 end
 
 --- Vector lines that draw the map flat on the table. Needs no images or objects,

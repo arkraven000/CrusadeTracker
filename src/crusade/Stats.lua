@@ -70,6 +70,18 @@ function Stats.teamStandings()
     return rows
 end
 
+--- Who is ahead: teams when there are any, otherwise players
+-- @return string e.g. "Team One wins", "Ana and Bo tie"
+function Stats.leader()
+    local rows, names = Stats.teamStandings(), {}
+    if #rows == 0 then rows = Stats.standings() end
+    for _, r in ipairs(rows) do
+        if r.points == rows[1].points and r.wins == rows[1].wins then names[#names + 1] = (r.team or r.player).name end
+    end
+    if #names == 0 then return "No players" end
+    return table.concat(names, " and ") .. (#names > 1 and " tie" or " wins")
+end
+
 --- Best units by a metric
 -- @param metric string "xp" | "kills" | "crusadePoints" | "battles"
 -- @param playerId string|nil Only this player's units

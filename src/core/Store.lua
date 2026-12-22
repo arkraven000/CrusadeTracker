@@ -19,6 +19,7 @@ local Store = {
 
 local cached = ""      -- last good encoded state
 local dirty = false
+local EMPTY = '{"app":"CrusadeTracker"}'
 
 --- Mark the campaign as changed since it was last encoded
 function Store.touch() dirty = true end
@@ -45,7 +46,8 @@ end
 function Store.serialize()
     if Store.loadError or not dirty then return cached end
     if not Store.campaign then
-        cached = ""
+        -- Not "": an empty answer might leave the ended campaign in the save.
+        cached = EMPTY
     else
         local text = Store.encode(Store.campaign)
         if not text then return cached end
@@ -67,7 +69,8 @@ function Store.decode(text)
     if type(campaign) ~= "table" or type(campaign.name) ~= "string" or type(campaign.players) ~= "table" then
         return nil, "The data does not contain a campaign."
     end
-    if (campaign.schema or 1) > DataModel.SCHEMA then
+    campaign.schema = tonumber(campaign.schema) or tonumber(data.schema) or 1
+    if campaign.schema > DataModel.SCHEMA then
         return nil, "This campaign was saved by a newer version of Crusade Tracker."
     end
     local migrated, result = pcall(Store.migrate, campaign)
@@ -81,7 +84,7 @@ end
 function Store.load(text)
     Store.campaign, Store.loadError, dirty = nil, nil, false
     cached = text or ""
-    if cached == "" then return false end
+    if cached == "" or cached == EMPTY then return false end
     local campaign, reason = Store.decode(cached)
     if not campaign then
         Store.loadError = reason
@@ -97,11 +100,14 @@ function Store.discardUnreadable()
     dirty = true
 end
 
---- Upgrade any older or partial campaign to the current shape, in place
+--- Upgrade any older or partial campaign to the current shape, in place.
+-- Every step says which version it upgrades from; later ones go after it as
+-- `if from < 3 then`. Fields that only need a default need no step.
 -- @param c table Campaign
 -- @return table Campaign
 function Store.migrate(c)
-    local old = (c.schema or 1) < 2
+    local from = c.schema or 1
+    local old = from < 2
     if old then
         c.ruleset = Ruleset.create(({ tyrannic_war = "tyrannic", pariah_nexus = "pariah", nachmund = "nachmund", armageddon = "armageddon" })[c.crusadeSupplement] or "core11")
         c.ruleset.teams = {}
@@ -127,7 +133,7 @@ function Store.migrate(c)
         Utils.fillDefaults(p, playerDefaults)
         p.id, p.resources = id, p.resources or {}
         for _, r in ipairs(c.ruleset.resources) do
-            if type(p.resources[r.name]) ~= "number" then p.resources[r.name] = r.start or 0 end
+            p.resources[r.name] = tonumber(p.resources[r.name]) or r.start or 0
         end
         if old then
             for _, name in ipairs(p.crusadeBlessings or {}) do table.insert(p.upgrades, { name = name, cost = 0, currency = "RP" }) end
@@ -156,6 +162,7 @@ function Store.migrate(c)
         if old then
             if u.pendingHonourSelection then u.pendingHonours = 1 end
             u.honoursTaken = math.max(0, (u.rank or 1) - 1 - (u.pendingHonours or 0))
+            if type(u.combatTallies) == "table" then u.combatTallies.custom, u.combatTallies.customTallies = u.combatTallies.customTallies or {}, nil end
             u.pendingHonourSelection, u.weaponModifications, u.crusadeRelics = nil, nil, nil
         end
         Utils.fillDefaults(u, unitDefaults)
@@ -185,19 +192,49 @@ function Store.migrate(c)
         if not c.players[u.ownerId] then c.units[id] = nil end
     end
     if old then
-        for _, b in ipairs(c.battles) do
+        for n, b in ipairs(c.battles) do
             local participants = {}
+            b.number, b.date, b.size, b.hex = n, b.timestamp, b.battleSize, b.hexLocation
+            b.kills, b.destroyed, b.marked = {}, {}, {}
+            for id, t in pairs(b.combatTallies or {}) do if (tonumber(t.killsThisBattle) or 0) > 0 then b.kills[id] = tonumber(t.killsThisBattle) end end
+            for _, list in pairs(b.destroyedUnits or {}) do for _, id in ipairs(list) do b.destroyed[id] = true end end
+            for _, id in pairs(b.markedForGreatness or {}) do b.marked[id] = true end
+            b.combatTallies, b.destroyedUnits, b.markedForGreatness, b.outOfAction = nil, nil, nil, nil
             for _, part in ipairs(b.participants or {}) do
                 local p = c.players[part.playerId]
                 local result = b.winner == nil and "draw" or (b.winner == part.playerId and "win" or "loss")
                 participants[#participants + 1] = { playerId = part.playerId, name = p and p.name or "Unknown",
-                    result = result, victoryPoints = (b.victoryPoints or {})[part.playerId] or 0, units = part.unitsDeployed or {}, agendas = "" }
+                    color = p and p.color, result = result, victoryPoints = (b.victoryPoints or {})[part.playerId] or 0, units = part.unitsDeployed or {}, agendas = "" }
             end
             b.participants, b.mission, b.notes = participants, b.missionType or "", b.narrativeNotes or ""
-            b.kills, b.destroyed, b.xp, b.unitNames, b.outOfAction, b.marked = b.kills or {}, {}, {}, {}, {}, {}
+        end
+        -- Version 1 kept victories only: count draws from the battles, the rest were losses.
+        for id, p in pairs(c.players) do
+            p.draws, p.victories = 0, math.min(p.victories, p.battleTally)
+            for _, b in ipairs(c.battles) do
+                for _, part in ipairs(b.participants) do if part.playerId == id and part.result == "draw" then p.draws = p.draws + 1 end end
+            end
+            p.draws = math.min(p.draws, p.battleTally - p.victories)
+            p.losses = p.battleTally - p.victories - p.draws
         end
         c.log = {}
     end
+    local participantDefaults = { name = "Unknown", result = "draw", victoryPoints = 0, units = {}, agendas = "" }
+    for _, b in ipairs(c.battles) do
+        Utils.fillDefaults(b, DataModel.createBattle())
+        b.id = b.id or Utils.newId("b")
+        for _, p in ipairs(b.participants) do Utils.fillDefaults(p, participantDefaults) end
+    end
+    for _, d in pairs(c.drafts) do
+        Utils.fillDefaults(d, DataModel.createDraft())
+        for _, p in ipairs(d.participants) do Utils.fillDefaults(p, { units = {}, victoryPoints = 0, agendas = "" }) end
+    end
+    for _, hex in pairs(c.hexes) do
+        Utils.fillDefaults(hex, DataModel.createHex())
+        if hex.controlledBy and not c.players[hex.controlledBy] then hex.controlledBy = nil end
+    end
+    for _, s in ipairs(c.sites) do Utils.fillDefaults(s, { name = "Site", level = 1 }) end
+    c.undo = nil
     c.schema = DataModel.SCHEMA
     return c
 end

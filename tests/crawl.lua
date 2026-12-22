@@ -57,7 +57,7 @@ while #queue > 0 do
             if #Mock.logs > 0 then error(where .. ": " .. table.concat(Mock.logs, "\n"), 0) end
             if Driver.has("White", "could not be drawn") then error(where .. ": screen failed", 0) end
             local saved = onSave()
-            if saved ~= "" then assert(Store.decode(saved), where .. ": saved state is unreadable") end
+            if Store.campaign then assert(Store.decode(saved), where .. ": saved state is unreadable") end
             -- Tightening a rule can legitimately put existing units outside it.
             if Store.campaign and start ~= "Rules" then
                 local issues = Validator.check()

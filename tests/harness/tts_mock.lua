@@ -210,8 +210,11 @@ JSON = strict("JSON", { encode = function(v) return encode(v, {}) end, decode = 
 Wait = strict("Wait", {
     frames = function(fn, n) return schedule(n or 1, fn) end,
     time = function(fn, s, reps) return schedule(math.ceil(s * 60), fn, reps == -1 and math.ceil(s * 60) or nil) end,
-    condition = function(fn, cond)
-        local function poll() if cond() then fn() else schedule(1, poll) end end
+    condition = function(fn, cond, timeout, onTimeout)
+        local last = timeout and Mock.frame + timeout * 60
+        local function poll()
+            if cond() then fn() elseif last and Mock.frame > last then (onTimeout or function() end)() else schedule(1, poll) end
+        end
         return schedule(1, poll)
     end,
     stop = function(id)
@@ -227,6 +230,7 @@ Notes = strict("Notes", {
     end,
     addNotebookTab = function(p)
         assert(type(p.title) == "string", "addNotebookTab: title required")
+        if Mock.notebookFull then return -1 end
         Mock.tabs[#Mock.tabs + 1] = { title = p.title, body = p.body or "", color = p.color or "Grey" }
         return #Mock.tabs - 1
     end,
@@ -289,9 +293,11 @@ Global = strict("Global", {
 --- Make `self` look like a scripted object (object mode).
 function Mock.makeObject(guid)
     self = strict("Object", {
-        getGUID = function() return guid end,
+        getGUID = function() return self == nil and guid or Mock.guid or guid end,
         getName = function() return "Crusade Tracker" end,
         setName = function() return true end,
+        spawning = Mock.spawning or false,
+        positionToLocal = function(p) return { x = p.x or p[1], y = p.y or p[2], z = p.z or p[3] } end,
         getPosition = function() return { x = 0, y = 1, z = 0 } end,
         setVectorLines = function(l) Mock.vectorLines = l or {} return true end,
         addContextMenuItem = function(label, fn)
@@ -308,6 +314,7 @@ end
 function Mock.reset()
     queue, live, uiState.loading = {}, {}, false
     Mock.objects, Mock.globalVars = {}, {}
+    Mock.guid, Mock.notebookFull = nil, nil
     Mock.messages, Mock.logs, Mock.vectorLines, Mock.contextMenu = {}, {}, {}, nil
 end
 return Mock

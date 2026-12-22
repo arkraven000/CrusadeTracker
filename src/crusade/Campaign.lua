@@ -26,6 +26,30 @@ function Campaign.log(kind, text)
     Store.touch()
 end
 
+-- Log a change made with +/- buttons. Clicks on the same thing within two
+-- minutes become one entry showing the total.
+local function logChange(kind, key, amount, describe)
+    if amount == 0 then return end
+    local log = Store.campaign.log
+    local last = log[#log]
+    if last and last.key == key and os.time() - last.date < 120 then
+        last.total = last.total + amount
+        last.text = describe .. " " .. Utils.signed(last.total) .. "."
+        if last.total == 0 then table.remove(log) end
+        Store.touch()
+        return
+    end
+    Campaign.log(kind, describe .. " " .. Utils.signed(amount) .. ".")
+    last = log[#log]
+    last.key, last.total = key, amount
+end
+
+--- "Ana's Line Squad": unit names repeat between forces
+function Campaign.unitLabel(u)
+    local owner = Store.campaign.players[u.ownerId]
+    return (owner and owner.name .. "'s " or "") .. u.name
+end
+
 --- Create a campaign and make it live
 -- @param setup table { name, description, rules, players = { {name,color,faction,team=index,...} } }
 -- @return table Campaign
@@ -106,7 +130,9 @@ function Campaign.supplyUsed(playerId)
     return total
 end
 
---- Find the player record for a seat: by Steam id first, then by colour
+--- Find the player record for a seat: by Steam id, else by colour when the
+--- record has no Steam id. Someone else sitting in an absent player's seat is
+--- not that player.
 -- @param color string Seat colour
 -- @param steamId string|nil Steam id
 -- @return table|nil Player
@@ -114,7 +140,7 @@ function Campaign.playerForSeat(color, steamId)
     local byColor
     for _, p in ipairs(Campaign.players()) do
         if steamId and p.steamId == steamId then return p end
-        if p.color == color then byColor = byColor or p end
+        if p.color == color and (p.steamId == nil or steamId == nil) then byColor = byColor or p end
     end
     return byColor
 end
@@ -138,6 +164,18 @@ function Campaign.addPlayer(data)
     c.players[p.id] = p
     Campaign.log("force", p.name .. " joined the crusade.")
     return p
+end
+
+--- First seat colour that no player uses
+-- @param players table Array of { color }
+-- @return string|nil
+function Campaign.freeColor(players)
+    for _, c in ipairs(Library.COLORS) do
+        local used = false
+        for _, p in ipairs(players) do used = used or p.color == c.name end
+        if not used then return c.name end
+    end
+    return nil
 end
 
 --- Update a player's descriptive fields
@@ -204,8 +242,8 @@ function Campaign.removeTeam(allianceId)
     for _, s in ipairs(c.sites) do
         if s.controlledBy == allianceId then s.controlledBy = nil end
     end
+    Campaign.log("campaign", "Team removed: " .. c.alliances[allianceId].name)
     c.alliances[allianceId] = nil
-    Store.touch()
 end
 
 --- Are two players on the same team?
@@ -249,6 +287,37 @@ function Campaign.addCampaignPoints(playerId, amount)
     Store.touch()
 end
 
+--- Corrections made by hand. Unlike the functions above they are logged, so the
+--- log can explain the standings.
+function Campaign.correctRP(playerId, amount)
+    logChange("force", "rp" .. playerId, Campaign.addRP(playerId, amount), Store.campaign.players[playerId].name .. "'s RP corrected by")
+end
+
+function Campaign.correctResource(playerId, name, amount)
+    logChange("force", "res" .. playerId .. name, Campaign.addResource(playerId, name, amount), Store.campaign.players[playerId].name .. "'s " .. name .. " corrected by")
+end
+
+function Campaign.correctCampaignPoints(playerId, amount)
+    local p = Store.campaign.players[playerId]
+    local before = p.campaignPoints
+    Campaign.addCampaignPoints(playerId, amount)
+    logChange("campaign", "cp" .. playerId, p.campaignPoints - before, p.name .. "'s campaign points corrected by")
+end
+
+function Campaign.correctTeamPoints(allianceId, amount)
+    local a = Store.campaign.alliances[allianceId]
+    local before = a.campaignPoints
+    a.campaignPoints = math.max(0, before + amount)
+    logChange("campaign", "team" .. allianceId, a.campaignPoints - before, a.name .. "'s team bonus changed by")
+end
+
+--- Choose a player's stance (nil for none)
+function Campaign.setStance(playerId, name)
+    local p = Store.campaign.players[playerId]
+    p.stance = name
+    Campaign.log("force", p.name .. (name and "'s stance is " .. name or " has no stance") .. ".")
+end
+
 --- Balance of a currency: "RP" or a resource name
 function Campaign.balance(playerId, currency)
     local p = Store.campaign.players[playerId]
@@ -273,6 +342,44 @@ function Campaign.syncResources()
             if p.resources[r.name] == nil then p.resources[r.name] = r.start or 0 end
         end
     end
+    Store.touch()
+end
+
+--- An entry in one of the ruleset's lists was renamed or reworded: bring
+--- everything recorded under the old name along.
+-- @param listKey string Ruleset list, e.g. "resources"
+-- @param old string Name before
+-- @param entry table The entry as it is now
+function Campaign.renameListEntry(listKey, old, entry)
+    local c, new = Store.campaign, entry.name
+    local function move(t) if old ~= new and t[old] ~= nil then t[new], t[old] = t[old], nil end end
+    local function reword(list, category)
+        for _, x in ipairs(list) do
+            if x.name == old and (category == nil or x.category == category) then x.name, x.description = new, entry.description end
+        end
+    end
+    for _, p in pairs(c.players) do
+        if listKey == "resources" then
+            move(p.resources)
+            for _, u in ipairs(p.upgrades) do if u.currency == old then u.currency = new end end
+        elseif listKey == "stances" and p.stance == old then
+            p.stance = new
+        elseif listKey == "upgrades" then
+            for _, u in ipairs(p.upgrades) do if u.name == old then u.name = new end end
+        end
+    end
+    for _, u in pairs(c.units) do
+        if listKey == "unitTallies" then move(u.combatTallies.custom)
+        elseif listKey == "scars" then reword(u.battleScars)
+        elseif listKey == "traits" then reword(u.battleHonours, "Battle Trait")
+        elseif listKey == "relics" then reword(u.battleHonours, "Crusade Relic") end
+    end
+    if listKey == "resources" then
+        for _, b in ipairs(c.battles) do
+            for _, change in pairs(b.undo and b.undo.players or {}) do move(change.resources) end
+        end
+    end
+    if old ~= new then Campaign.log("campaign", old .. " is now called " .. new .. ".") end
     Store.touch()
 end
 
@@ -337,7 +444,7 @@ function Campaign.killUnit(unitId)
     local u = c.units[unitId]
     u.isFallen = true
     Utils.removeValue(c.players[u.ownerId].orderOfBattle, unitId)
-    Campaign.log("unit", u.name .. " was permanently destroyed.")
+    Campaign.log("unit", Campaign.unitLabel(u) .. " was permanently destroyed.")
 end
 
 --- Is a relic already carried by any unit in the player's force?
@@ -364,7 +471,7 @@ function Campaign.addHonour(unitId, honour, bonus)
         if holder then return false, holder.name .. " already carries " .. honour.name .. "." end
     end
     local ok, reason = Progression.addHonour(u, honour, c.ruleset, bonus)
-    if ok then Campaign.log("unit", u.name .. " gained " .. honour.name .. " (" .. honour.category .. ").") end
+    if ok then Campaign.log("unit", Campaign.unitLabel(u) .. " gained " .. honour.name .. " (" .. honour.category .. ").") end
     return ok, reason
 end
 
@@ -377,7 +484,7 @@ function Campaign.removeHonour(unitId, honourId, refund)
         u.honoursTaken = math.max(0, u.honoursTaken - 1)
         Progression.refreshRank(u, Store.campaign.ruleset)
     end
-    if h then Campaign.log("unit", u.name .. " lost " .. h.name .. ".") end
+    if h then Campaign.log("unit", Campaign.unitLabel(u) .. " lost " .. h.name .. ".") end
 end
 
 --- Give a scar to a unit
@@ -385,7 +492,7 @@ end
 function Campaign.addScar(unitId, scarName)
     local u = Store.campaign.units[unitId]
     local ok, reason = Progression.addScar(u, scarName, Store.campaign.ruleset)
-    if ok then Campaign.log("unit", u.name .. " gained the scar " .. scarName .. ".") end
+    if ok then Campaign.log("unit", Campaign.unitLabel(u) .. " gained the scar " .. scarName .. ".") end
     return ok, reason
 end
 
@@ -393,24 +500,36 @@ end
 function Campaign.removeScar(unitId, scarId)
     local u = Store.campaign.units[unitId]
     local s = Progression.removeScar(u, scarId)
-    if s then Campaign.log("unit", u.name .. " recovered from " .. s.name .. ".") end
+    if s then Campaign.log("unit", Campaign.unitLabel(u) .. " recovered from " .. s.name .. ".") end
 end
 
 --- Manual XP change (agenda rewards, corrections)
 function Campaign.adjustXP(unitId, amount)
     local u = Store.campaign.units[unitId]
     local applied, ranks = Progression.addXP(u, amount, Store.campaign.ruleset)
-    if ranks > 0 then Campaign.log("unit", u.name .. " is now " .. Progression.rankName(u) .. ".") end
+    logChange("unit", "xp" .. unitId, applied, Campaign.unitLabel(u) .. " had its XP corrected by")
+    if ranks > 0 then Campaign.log("unit", Campaign.unitLabel(u) .. " is now " .. Progression.rankName(u) .. ".") end
     Store.touch()
     return applied
 end
 
 --- Manual tally change. key is "unitsDestroyed", "battlesParticipated", "timesDestroyed" or a custom tally name
 function Campaign.adjustTally(unitId, key, amount, custom)
-    local t = Store.campaign.units[unitId].combatTallies
-    if custom then t = t.custom end
-    t[key] = math.max(0, (t[key] or 0) + amount)
-    Store.touch()
+    local u = Store.campaign.units[unitId]
+    local t = custom and u.combatTallies.custom or u.combatTallies
+    local before = t[key] or 0
+    t[key] = math.max(0, before + amount)
+    local label = ({ unitsDestroyed = "kills", battlesParticipated = "battles", timesDestroyed = "times destroyed" })[key]
+    logChange("unit", "tally" .. unitId .. key, t[key] - before, Campaign.unitLabel(u) .. ": " .. (not custom and label or key))
+end
+
+--- Take a unit's Enhancement away, with its points
+function Campaign.removeEnhancement(unitId)
+    local u = Store.campaign.units[unitId]
+    if not u.enhancement then return end
+    Campaign.log("unit", Campaign.unitLabel(u) .. " no longer has " .. u.enhancement.name .. ".")
+    u.pointsCost = math.max(0, u.pointsCost - (u.enhancement.pointsCost or 0))
+    u.enhancement = nil
 end
 
 --- Units with a rank-up honour still to choose
@@ -430,7 +549,7 @@ function Campaign.skipHonour(unitId)
     local u = Store.campaign.units[unitId]
     if u.pendingHonours > 0 then
         Progression.takeRankHonour(u)
-        Campaign.log("unit", u.name .. " passed up a Battle Honour.")
+        Campaign.log("unit", Campaign.unitLabel(u) .. " passed up a Battle Honour.")
     end
 end
 
@@ -468,6 +587,51 @@ function Campaign.addSite(name)
     table.insert(Store.campaign.sites, { id = Utils.newId("site"), name = name, level = 1, controlledBy = nil })
     Store.touch()
     return true
+end
+
+--- Change a site's level or the team holding it
+-- @param site table Site
+-- @param level number Level 0-10
+-- @param allianceId string|nil Holder
+function Campaign.updateSite(site, level, allianceId)
+    local c = Store.campaign
+    if allianceId ~= site.controlledBy then
+        Campaign.log("campaign", site.name .. (allianceId and " is held by " .. c.alliances[allianceId].name or " is unclaimed") .. ".")
+    end
+    logChange("campaign", "site" .. site.id, level - site.level, site.name .. " level")
+    site.level, site.controlledBy = level, allianceId
+    Store.touch()
+end
+
+--- Remove a strategic site
+function Campaign.removeSite(site)
+    if Utils.removeValue(Store.campaign.sites, site) then Campaign.log("campaign", site.name .. " was removed.") end
+end
+
+-- The campaign itself ------------------------------------------------------------------
+
+--- Rename or describe the campaign
+-- @return boolean, string
+function Campaign.setDetails(name, description)
+    name = Utils.trim(name)
+    if name == "" then return false, "The campaign needs a name." end
+    Store.campaign.name, Store.campaign.description = name, Utils.trim(description)
+    Store.touch()
+    return true
+end
+
+--- Limit players to their own force, or let everyone change everything
+function Campaign.setLocked(locked)
+    if Store.campaign.settings.locked == locked then return end
+    Store.campaign.settings.locked = locked
+    Campaign.log("campaign", locked and "The campaign was locked." or "The campaign was unlocked.")
+end
+
+--- Close the campaign with its result, or reopen it (result = nil)
+-- @param result string|nil e.g. "Team One wins"
+function Campaign.finish(result)
+    Store.campaign.finished = result
+    Campaign.log("campaign", result and "Campaign finished: " .. result .. "." or "The campaign was reopened.")
 end
 
 --- Relics on offer: the ruleset's own first, then the generic ones

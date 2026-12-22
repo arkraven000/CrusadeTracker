@@ -49,7 +49,7 @@ App.register("forces", {
             Kit.card({
                 Kit.row({ Kit.seat(p, { size = 19, flex = 2, text = Kit.clip(p.name, 24) }),
                     Kit.text("Requisition", { w = 86, color = C.muted, align = "Right" }),
-                    ctx:stepper(p.requisitionPoints, function(d) Campaign.addRP(p.id, d) end, { min = 0, max = rules.maxRP > 0 and rules.maxRP or nil, w = 130, disabled = not edit }),
+                    ctx:stepper(p.requisitionPoints, function(d) Campaign.correctRP(p.id, d) end, { min = 0, max = rules.maxRP > 0 and rules.maxRP or nil, w = 130, disabled = not edit }),
                     Kit.text(p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L", { w = 110, align = "Right" }) }, { h = 34 }),
                 Kit.text(#subtitle > 0 and Kit.clip(table.concat(subtitle, " · "), 90) or "No faction set", { color = C.muted, size = 14, h = 20 }),
                 Kit.row({ Kit.text("Supply " .. used .. " / " .. p.supplyLimit, { w = 170, bold = true, color = used > p.supplyLimit and C.bad or C.text }),
@@ -57,7 +57,7 @@ App.register("forces", {
             }, { spacing = 4 }),
             Kit.row({
                 ctx:button("Add unit", function() ctx:go("unitForm", { playerId = p.id }) end, { style = "primary", disabled = not edit }),
-                ctx:button("Import list", function() ctx:go("import", { playerId = p.id }) end, { disabled = not edit }),
+                ctx:button("Import list", function() Vault.prepareImportTab() ctx:go("import", { playerId = p.id }) end, { disabled = not edit }),
                 ctx:button("Requisitions", function() ctx:go("requisitions") end),
                 ctx:button("Edit force", function() ctx:go("playerForm", { playerId = p.id }) end, { disabled = not edit }),
                 ctx:button(ctx.view.showFallen and "Show active" or "Fallen (" .. #fallen .. ")", function() ctx.view.showFallen = not ctx.view.showFallen ctx.view.pages = {} end,
@@ -156,7 +156,7 @@ App.register("unit", {
         if u.canGainXP then
             local cells = { Kit.text("Adjust XP", { size = 14 }) }
             for _, d in ipairs({ -5, -1, 1, 5 }) do
-                cells[#cells + 1] = ctx:button(Utils.signed(d), function() Campaign.adjustXP(u.id, d) end, { w = 42, h = 28, disabled = not edit })
+                cells[#cells + 1] = ctx:button(Utils.signed(d), function() Campaign.adjustXP(u.id, d) end, { again = true, w = 42, h = 28, disabled = not edit })
             end
             left[#left + 1] = Kit.row(cells, { h = 28, spacing = 4 })
         end
@@ -165,27 +165,32 @@ App.register("unit", {
         left[#left + 1] = tally("Times destroyed", "timesDestroyed")
         for i = 1, math.min(4, #rules.unitTallies) do left[#left + 1] = tally(Kit.clip(rules.unitTallies[i].name, 20), rules.unitTallies[i].name, true) end
 
+        -- Name of an honour or scar; a click shows its full text below the card.
+        local detail
+        local function entry(x, name, summary)
+            local open = ctx.params.detail == x.id
+            if open then detail = { name = name, text = summary } end
+            local title = ctx:button(Kit.clip(name, 38), function() ctx.params.detail = not open and x.id or nil end, { style = "link", align = "Left", bold = true, size = 14, h = 18, textColor = open and C.gold or nil })
+            title.attributes.padding = "0 6 0 0"
+            return Kit.column({ title, Kit.text(Kit.clip(summary, 58), { size = 12, color = C.muted, h = 16 }) }, { spacing = 0 })
+        end
         local right = { Kit.row({ Kit.heading("Honours " .. #u.battleHonours .. " / " .. Progression.honourCap(u, rules)),
             ctx:button(u.pendingHonours > 0 and "Choose (" .. u.pendingHonours .. ")" or "Add bonus", function() ctx:go("honour", { unitId = u.id, bonus = u.pendingHonours < 1 }) end,
                 { w = 118, h = 28, size = 14, style = u.pendingHonours > 0 and "primary" or "normal", disabled = not edit or not u.canGainXP }) }, { h = 28 }) }
         if u.enhancement then
             right[#right + 1] = Kit.row({ Kit.column({ Kit.text(Kit.clip(u.enhancement.name, 34), { bold = true, size = 14, h = 18 }), Kit.text("Enhancement · " .. (u.enhancement.pointsCost or 0) .. " pts", { size = 12, color = C.muted, h = 16 }) }, { spacing = 0 }),
-                ctx:button("X", function() ctx:confirm("Remove " .. u.enhancement.name .. "? Its points come off the unit.", "Remove", function()
-                    Campaign.updateUnit(u.id, { pointsCost = math.max(0, u.pointsCost - (u.enhancement.pointsCost or 0)) })
-                    u.enhancement = nil
-                end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
+                ctx:button("X", function() ctx:confirm("Remove " .. u.enhancement.name .. "? Its points come off the unit.", "Remove", function() Campaign.removeEnhancement(u.id) end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
         end
         for _, h in ipairs(u.battleHonours) do
             local what = h.category == "Weapon Modification" and h.weapon .. ": " .. h.name or h.name
-            right[#right + 1] = Kit.row({ Kit.column({ Kit.text(Kit.clip(what, 38), { bold = true, size = 14, h = 18 }),
-                Kit.text(Kit.clip((h.tier and h.tier .. " relic. " or "") .. (h.description or ""), 58), { size = 12, color = C.muted, h = 16 }) }, { spacing = 0 }),
+            right[#right + 1] = Kit.row({ entry(h, what, (h.tier and h.tier .. " relic. " or "") .. (h.description or "")),
                 ctx:button("X", function() ctx:confirm("Remove " .. h.name .. " from " .. u.name .. "?" .. (h.fromRank and " The unit can then choose its honour again." or ""), "Remove", function() Campaign.removeHonour(u.id, h.id, true) end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
         end
         if #u.battleHonours == 0 and not u.enhancement then right[#right + 1] = Kit.text("None yet", { size = 14, color = C.muted, h = 20 }) end
         right[#right + 1] = Kit.row({ Kit.heading("Scars " .. #u.battleScars .. " / " .. rules.maxScars, { color = C.bad }),
             ctx:button("Add scar", function() ctx:go("scar", { unitId = u.id }) end, { w = 118, h = 28, size = 14, disabled = not edit or not u.canGainXP or #u.battleScars >= rules.maxScars }) }, { h = 28 })
         for _, s in ipairs(u.battleScars) do
-            right[#right + 1] = Kit.row({ Kit.column({ Kit.text(Kit.clip(s.name, 38), { bold = true, size = 14, h = 18 }), Kit.text(Kit.clip(s.description, 58), { size = 12, color = C.muted, h = 16 }) }, { spacing = 0 }),
+            right[#right + 1] = Kit.row({ entry(s, s.name, s.description or ""),
                 ctx:button("X", function() ctx:confirm("Remove " .. s.name .. " for free? Repair and Recuperate removes one for RP.", "Remove", function() Campaign.removeScar(u.id, s.id) end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
         end
         if #u.battleScars == 0 then right[#right + 1] = Kit.text("None", { size = 14, color = C.muted, h = 20 }) end
@@ -193,14 +198,14 @@ App.register("unit", {
         left[#left + 1], right[#right + 1] = Kit.space(), Kit.space()
         local h = 118 + 42 * (#u.battleHonours + #u.battleScars + (u.enhancement and 1 or 0))
         nodes[#nodes + 1] = Kit.row({ Kit.card(left, { spacing = 6, flex = 0.8 }), Kit.card(right, { spacing = 6 }) }, { h = math.min(540, math.max(304, h)), spacing = 8 })
-        nodes[#nodes + 1] = Kit.card({ Kit.text(Kit.clip("Wargear: " .. (u.equipment ~= "" and u.equipment or "not recorded"), 190), { size = 13, h = 34, top = true, color = C.muted }),
+        nodes[#nodes + 1] = detail and Kit.card({ Kit.text(detail.name .. ": " .. (detail.text ~= "" and detail.text or "no effect written down."), { size = 14, h = 54, top = true }) }, { pad = "12 12 6 6" }) or Kit.card({ Kit.text(Kit.clip("Wargear: " .. (u.equipment ~= "" and u.equipment or "not recorded"), 190), { size = 13, h = 34, top = true, color = C.muted }),
             Kit.text(Kit.clip("Notes: " .. (u.notes ~= "" and u.notes or "none"), 95), { size = 13, h = 18, color = C.muted }) }, { spacing = 2, pad = "12 12 6 6" })
         return nodes
     end,
 })
 
 App.register("scar", {
-    section = "forces", title = "Add a Battle Scar",
+    section = "forces", title = "Add a Battle Scar", edits = true,
     build = function(ctx)
         local u = unitOf(ctx)
         if not u then return gone(ctx) end
@@ -221,7 +226,7 @@ App.register("scar", {
 -- Unit form ----------------------------------------------------------------------------
 
 App.register("unitForm", {
-    section = "forces",
+    section = "forces", edits = true,
     title = function(ctx) return ctx.params.unitId and "Edit unit" or "Add a unit" end,
     build = function(ctx)
         local f, u = ctx.form, unitOf(ctx)
@@ -271,7 +276,7 @@ App.register("unitForm", {
 -- Honour picker ------------------------------------------------------------------------
 
 App.register("honour", {
-    section = "forces", title = "Battle Honour",
+    section = "forces", title = "Battle Honour", edits = true,
     build = function(ctx)
         local u = unitOf(ctx)
         if not u then return gone(ctx) end
@@ -368,7 +373,7 @@ local function readList(ctx, text)
 end
 
 App.register("import", {
-    section = "forces", title = "Import an army list",
+    section = "forces", title = "Import an army list", edits = true,
     build = function(ctx)
         local f, p = ctx.form, Store.campaign.players[ctx.params.playerId or ""]
         if not p then return noPlayers(ctx) end
@@ -395,6 +400,8 @@ App.register("import", {
                     if p.faction == "" and f.list.faction then change.faction = f.list.faction end
                     if p.detachment == "" and f.list.detachment then change.detachment = f.list.detachment end
                     Campaign.updatePlayer(p.id, change)
+                    -- Leave the shared tab empty for the next player.
+                    if f.fromTab then Vault.write(Vault.IMPORT_TAB, "") end
                     ctx:back()
                     ctx:notify("Added " .. Kit.count(count, "unit") .. " to " .. p.name .. "'s force.", true)
                 end, { w = 190, style = "primary", bold = true, disabled = count == 0 }) }, { h = 40 })
@@ -403,11 +410,12 @@ App.register("import", {
         return {
             Kit.text("Works with New Recruit JSON and with plain text exports from New Recruit or the Warhammer 40,000 app.", { h = 24 }),
             Kit.card({ Kit.heading("Paste into the notebook (best for full lists)"),
-                Kit.text("Open the notebook at the top of the screen, find the tab \"" .. Vault.IMPORT_TAB .. "\", paste the whole export there, then press Read notebook.", { h = 42, top = true, color = C.muted }),
+                Kit.text("Open the notebook at the top of the screen, find the tab \"" .. Vault.IMPORT_TAB .. "\", paste the whole export there, then press Read notebook. Everyone shares that tab, so take turns; it is emptied once a list is added.", { h = 42, top = true, color = C.muted }),
                 Kit.row({ ctx:button("Read notebook", function()
                     Vault.prepareImportTab()
                     local text = Vault.read(Vault.IMPORT_TAB)
                     if Utils.trim(text) == "" then return ctx:notify("The tab \"" .. Vault.IMPORT_TAB .. "\" is empty. Paste your list there first.") end
+                    f.fromTab = true
                     readList(ctx, text)
                 end, { w = 180, style = "primary" }), Kit.space() }, { h = 36 }) }),
             Kit.card({ Kit.heading("Download from a link"), Kit.text("A direct link to the raw text or JSON file.", { color = C.muted }),
@@ -418,12 +426,12 @@ App.register("import", {
                     WebRequest.get(url, function(request)
                         -- The player may have moved on while this was downloading.
                         if ctx.view.form ~= form then return end
-                        if request.is_error then ctx:notify("Download failed: " .. tostring(request.error)) else readList(ctx, request.text) end
+                        if request.is_error then ctx:notify("Download failed: " .. tostring(request.error)) else f.fromTab = nil readList(ctx, request.text) end
                         App.requestRender(color)
                     end)
                 end, { w = 130 }) }, { h = 36 }) }),
             Kit.card({ Kit.heading("Paste here (short lists)"), ctx:input("text", { multiline = true, limit = 20000, h = 170, placeholder = "Paste a list" }),
-                Kit.row({ Kit.space(), ctx:button("Read list", function() readList(ctx, f.text) end, { w = 130 }) }, { h = 34 }) }),
+                Kit.row({ Kit.space(), ctx:button("Read list", function() f.fromTab = nil readList(ctx, f.text) end, { w = 130 }) }, { h = 34 }) }),
         }
     end,
 })

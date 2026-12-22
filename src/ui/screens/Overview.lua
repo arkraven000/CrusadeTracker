@@ -10,6 +10,7 @@ local Library = require("src/rules/Library")
 local Progression = require("src/crusade/Progression")
 local Campaign = require("src/crusade/Campaign")
 local Battle = require("src/crusade/Battle")
+local Map = require("src/crusade/Map")
 local Stats = require("src/crusade/Stats")
 
 local RESULT = {
@@ -17,19 +18,42 @@ local RESULT = {
 }
 
 local function roundText(c)
+    if c.finished then return "Finished: " .. Kit.clip(c.finished, 30) end
     return "Round " .. c.currentPhase .. (c.ruleset.phases > 0 and " of " .. c.ruleset.phases or "")
+end
+
+-- What players usually still have to do before the round closes.
+local function unfinished(c)
+    local open = {}
+    if Map.enabled() then
+        local games, still = 0, 0
+        for _, m in ipairs(Map.matchups()) do if not m.played then games = games + 1 end end
+        for _, p in pairs(c.players) do if p.mapHex and not Map.hasMoved(p) then still = still + 1 end end
+        if games > 0 then open[#open + 1] = Kit.count(games, "matchup") .. " not played" end
+        if still > 0 then open[#open + 1] = Kit.count(still, "army", "armies") .. " not moved" end
+    end
+    local waiting = #Campaign.unitsAwaitingHonours()
+    if waiting > 0 then open[#open + 1] = Kit.count(waiting, "honour") .. " to pick" end
+    return #open > 0 and " Still open: " .. table.concat(open, ", ") .. "." or ""
 end
 
 App.register("dashboard", {
     title = function() return Kit.clip(Store.campaign.name, 40) end,
     build = function(ctx)
         local c = Store.campaign
+        local last = c.ruleset.phases > 0 and c.currentPhase >= c.ruleset.phases
         local nodes = {
             Kit.row({
                 Kit.text(roundText(c) .. "  ·  " .. Kit.count(#c.battles, "battle") .. "  ·  " .. c.ruleset.name, { color = Kit.COLOR.muted }),
-                ctx:button("Next round", function()
-                    ctx:confirm("Start round " .. (c.currentPhase + 1) .. "?", "Start round", function() Campaign.setPhase(c.currentPhase + 1) end)
-                end, { w = 110, disabled = not ctx:canOrganise() or (c.ruleset.phases > 0 and c.currentPhase >= c.ruleset.phases) }),
+                ctx:button(c.finished and "Reopen" or last and "Finish campaign" or "Next round", function()
+                    if c.finished then
+                        Campaign.finish(nil)
+                    elseif last then
+                        ctx:confirm("Finish the campaign? " .. Stats.leader() .. "." .. unfinished(c), "Finish", function() Campaign.finish(Stats.leader()) end)
+                    else
+                        ctx:confirm("Start round " .. (c.currentPhase + 1) .. "?" .. unfinished(c), "Start round", function() Campaign.setPhase(c.currentPhase + 1) end)
+                    end
+                end, { w = 140, disabled = not ctx:canOrganise() or #c.battles == 0 and last }),
                 ctx:button("Record battle", function() ctx:go("battle") end, { w = 140, style = "primary", bold = true }),
             }, { h = 36 }),
         }

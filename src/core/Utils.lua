@@ -26,13 +26,21 @@ function Utils.deepCopy(value)
     return copy
 end
 
---- Fill keys missing from target with copies from defaults (recursive for keyed tables)
+--- Fill keys missing from target with copies from defaults (recursive for keyed
+-- tables), and bring values of the wrong type into line: hand-edited exports
+-- and other tools write numbers as text.
 -- @param target table Table to complete
 -- @param defaults table Default values
 -- @return table target
 function Utils.fillDefaults(target, defaults)
     for k, v in pairs(defaults) do
         if target[k] == nil then
+            target[k] = Utils.deepCopy(v)
+        elseif type(v) == "number" and type(target[k]) ~= "number" then
+            target[k] = tonumber(target[k]) or v
+        elseif type(v) == "string" and type(target[k]) ~= "string" then
+            target[k] = type(target[k]) == "number" and tostring(target[k]) or v
+        elseif type(v) == "table" and type(target[k]) ~= "table" then
             target[k] = Utils.deepCopy(v)
         elseif type(v) == "table" and type(target[k]) == "table" and next(v) ~= nil and v[1] == nil then
             Utils.fillDefaults(target[k], v)

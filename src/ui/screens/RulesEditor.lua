@@ -25,7 +25,7 @@ local function fields(ctx, rules, group, setField, readOnly)
             if f.toggle then
                 control = ctx:choice({ { 1, "On" }, { 0, "Off" } }, value, function(v) if not readOnly then change(v) end end, { w = 190 })
             else
-                control = ctx:stepper(value, function(d) change(value + d) end,
+                control = ctx:stepper(value, function(d) change(rules[f.key] + d) end,
                     { step = f.step, min = f.min, max = f.max, w = 190, disabled = readOnly })
             end
             nodes[#nodes + 1] = Kit.row({ Kit.text(f.label), control }, { h = 38, pad = "12 8 2 2", color = Kit.COLOR.card })
@@ -68,8 +68,17 @@ local function listEditor(ctx, rules, state, changed, readOnly)
                 if def.key == "relics" and not Library.find(Library.RELIC_TIERS, entry.tier) then
                     return ctx:notify("The tier must be Artificer, Antiquity or Legendary.")
                 end
-                if state.index then rules[def.key][state.index] = entry else table.insert(rules[def.key], entry) end
-                changed(def.key)
+                -- A copy of a core scar would lose the effects the tracker applies for it.
+                local core = ({ scars = Library.SCARS, traits = Library.TRAITS, relics = Library.RELICS })[def.key]
+                for _, e in ipairs(core or {}) do
+                    if e.name:lower() == entry.name:lower() then return ctx:notify(e.name .. " is already in the standard list.") end
+                end
+                local before = state.index and rules[def.key][state.index]
+                if before then rules[def.key][state.index] = entry else table.insert(rules[def.key], entry) end
+                if before and def.key == "resources" then
+                    for _, u in ipairs(rules.upgrades) do if u.currency == before.name then u.currency = entry.name end end
+                end
+                changed(def.key, before and before.name, entry)
                 state.entry, state.index = nil, nil
             end, { w = 120, style = "primary", bold = true }) }, { h = 36 })
         nodes[#nodes + 1] = Kit.card(rows)
@@ -93,7 +102,7 @@ local function listEditor(ctx, rules, state, changed, readOnly)
         nodes[#nodes + 1] = Kit.row({
             Kit.column({ Kit.text(entry.name, { bold = true, h = 20 }), Kit.text(Kit.clip(table.concat(detail, " · "), 78), { size = 13, h = 18, color = Kit.COLOR.muted }) }, { spacing = 2 }),
             ctx:button("Edit", function() state.entry, state.index = Utils.deepCopy(entry), index end, { w = 70, disabled = readOnly }),
-            ctx:button("Remove", function() table.remove(rules[def.key], index) changed(def.key) end, { w = 84, disabled = readOnly }),
+            ctx:button("Remove", function() if Utils.removeValue(rules[def.key], entry) then changed(def.key) end end, { w = 84, disabled = readOnly }),
         }, { h = 50, pad = "12 8 5 5", color = Kit.COLOR.card })
     end
     nodes[#nodes + 1] = pager
@@ -104,7 +113,7 @@ end
 -- @param ctx table Screen context
 -- @param rules table Ruleset to edit
 -- @param state table Editor state (kept by the caller)
--- @param o table { setField = function(key, value), changed = function(listKey), readOnly = boolean }
+-- @param o table { setField = function(key, value), changed = function(listKey, oldName, entry), readOnly = boolean }
 -- @return table Array of nodes
 function RulesEditor.build(ctx, rules, state, o)
     state.group = state.group or "Force"

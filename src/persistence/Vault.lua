@@ -17,6 +17,7 @@ Vault.IMPORT_TAB = "Crusade Import"
 Vault.ROSTER_TAB = "Crusade Rosters"
 Vault.RULES_TAB = "Crusade Rules"
 Vault.BACKUP_TABS = { "Crusade Backup 1", "Crusade Backup 2" }
+Vault.ARCHIVE_PREFIX = "Crusade Archive: "
 
 local function findTab(title)
     for _, tab in ipairs(Notes.getNotebookTabs() or {}) do
@@ -28,15 +29,19 @@ end
 --- Create or replace a notebook tab
 -- @param title string Tab title
 -- @param body string Tab text
--- @return boolean Success
+-- @return boolean True when the tab now holds exactly this text
 function Vault.write(title, body)
-    local tab = findTab(title)
-    if tab then
-        Notes.editNotebookTab({ index = tab.index, title = title, body = body })
-    else
-        Notes.addNotebookTab({ title = title, body = body, color = "Grey" })
-    end
-    return true
+    local ok = pcall(function()
+        local tab = findTab(title)
+        if tab then
+            Notes.editNotebookTab({ index = tab.index, title = title, body = body })
+        else
+            Notes.addNotebookTab({ title = title, body = body, color = "Grey" })
+        end
+    end)
+    -- Read it back: a tab can fail to appear or be cut short without an error.
+    local written = ok and Vault.read(title)
+    return written ~= nil and written ~= false and written:gsub("\r", "") == body:gsub("\r", "")
 end
 
 --- Read a notebook tab
@@ -55,8 +60,7 @@ end
 -- @return boolean, string
 function Vault.export()
     local text = Store.encode(Store.campaign)
-    if not text then return false, "The campaign could not be exported." end
-    Vault.write(Vault.EXPORT_TAB, text)
+    if not text or not Vault.write(Vault.EXPORT_TAB, text) then return false, "The export could not be written to the notebook." end
     return true, "Copied to the notebook tab \"" .. Vault.EXPORT_TAB .. "\"."
 end
 
@@ -72,25 +76,58 @@ function Vault.backup()
     return Vault.write(Vault.BACKUP_TABS[c.backupSlot], text)
 end
 
---- Backups and exports present in this table's notebook
--- @return table Array of { title, name, battles, campaign }
+-- Screens list the saved campaigns on every redraw; decoding one is slow, so
+-- remember what each tab's text turned out to be.
+local known = {}
+
+--- Campaigns present in this table's notebook
+-- @return table Array of { title, name, battles }
 function Vault.saved()
-    local list = {}
-    for _, title in ipairs({ Vault.BACKUP_TABS[1], Vault.BACKUP_TABS[2], Vault.EXPORT_TAB, Vault.IMPORT_TAB }) do
-        local text = Vault.read(title)
-        if text and text:sub(1, 1) == "{" then
-            local campaign = Store.decode(text)
-            if campaign then list[#list + 1] = { title = title, name = campaign.name, battles = #campaign.battles, campaign = campaign } end
+    local list, titles = {}, { Vault.BACKUP_TABS[1], Vault.BACKUP_TABS[2], Vault.EXPORT_TAB, Vault.IMPORT_TAB }
+    local order = {}
+    for i, title in ipairs(titles) do order[title] = i end
+    for _, tab in ipairs(Notes.getNotebookTabs() or {}) do
+        if order[tab.title] or tab.title:sub(1, #Vault.ARCHIVE_PREFIX) == Vault.ARCHIVE_PREFIX then
+            local memo = known[tab.title]
+            if not memo or memo.body ~= tab.body then
+                memo = { body = tab.body }
+                known[tab.title] = memo
+                local campaign = Utils.trim(tab.body):sub(1, 1) == "{" and Store.decode(tab.body)
+                if campaign then memo.entry = { title = tab.title, name = campaign.name, battles = #campaign.battles } end
+            end
+            if memo.entry then list[#list + 1] = memo.entry end
         end
     end
+    table.sort(list, function(a, b)
+        local x, y = order[a.title] or 9, order[b.title] or 9
+        if x ~= y then return x < y end
+        return a.title < b.title
+    end)
     return list
 end
 
+--- Read one of those tabs in full
+-- @return table|nil, string Campaign, or nil and the reason
+function Vault.load(title) return Store.decode(Vault.read(title)) end
+
+--- Keep a finished campaign in a tab of its own, which later campaigns do not overwrite
+-- @return boolean, string Success, and the tab's title
+function Vault.archive()
+    local base = Vault.ARCHIVE_PREFIX .. Store.campaign.name
+    local title, n = base, 1
+    while findTab(title) do
+        n = n + 1
+        title = base .. " (" .. n .. ")"
+    end
+    local text = Store.encode(Store.campaign)
+    return text ~= nil and Vault.write(title, text), title
+end
+
 --- Save a ruleset for reuse in another campaign
--- @return string Message
+-- @return boolean, string
 function Vault.exportRules(rules)
-    Vault.write(Vault.RULES_TAB, JSON.encode({ app = "CrusadeTracker", rules = rules }))
-    return "Rules saved to the notebook tab \"" .. Vault.RULES_TAB .. "\"."
+    if not Vault.write(Vault.RULES_TAB, JSON.encode({ app = "CrusadeTracker", rules = rules })) then return false, "The rules could not be written to the notebook." end
+    return true, "Rules saved to the notebook tab \"" .. Vault.RULES_TAB .. "\"."
 end
 
 --- Ruleset saved in this table's notebook
@@ -103,7 +140,7 @@ function Vault.savedRules()
 end
 
 --- Write readable Orders of Battle to the notebook
--- @return string Message
+-- @return boolean, string
 function Vault.writeRosters()
     local c, out = Store.campaign, {}
     local function add(s) out[#out + 1] = s end
@@ -125,8 +162,8 @@ function Vault.writeRosters()
             if #scars > 0 then add("    Scars: " .. table.concat(scars, ", ")) end
         end
     end
-    Vault.write(Vault.ROSTER_TAB, table.concat(out, "\n"))
-    return "Rosters written to the notebook tab \"" .. Vault.ROSTER_TAB .. "\"."
+    if not Vault.write(Vault.ROSTER_TAB, table.concat(out, "\n")) then return false, "The rosters could not be written to the notebook." end
+    return true, "Rosters written to the notebook tab \"" .. Vault.ROSTER_TAB .. "\"."
 end
 
 return Vault

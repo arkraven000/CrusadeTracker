@@ -37,7 +37,8 @@ do
     for _, s in ipairs({ "Fatigued", "Deep Scars", "Mark of Shame" }) do C.addScar(hero.id, s) end
     S.touch()
 end
-menu("Forces", "♦ Warlord Prime") shot("17-unit-full")
+menu("Forces", "♦ Warlord Prime") shot("17-unit-full") click("Mark of Shame") shot("17b-unit-detail")
+menu("Next round") shot("10b-next-round")
 menu("Forces", "Line Squad") for _, b in ipairs(Driver.buttons(W)) do if b.text:match("^Choose") or b.text == "Add bonus" then Driver.press(W, b) break end end
 shot("18-honour-trait") click("Weapon Modification", "Roll two") shot("19-honour-weapon")
 menu("Forces", "♦ Warlord Prime") for _, b in ipairs(Driver.buttons(W)) do if b.text:match("^Choose") or b.text == "Add bonus" then Driver.press(W, b) break end end

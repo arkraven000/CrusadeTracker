@@ -30,37 +30,47 @@ local function drawMap()
     local host = hostObject()
     local lines = {}
     if Store.campaign and Store.campaign.settings.tableMap and Map.enabled() then
-        -- Lines on an object are relative to it; keep them just above the surface.
-        lines = Map.vectorLines(host and { x = 0, y = 0.2, z = -14 } or { x = 0, y = 1.1, z = 0 })
+        -- Beside the tracker block, just above the table.
+        local at = host and host.getPosition()
+        lines = Map.vectorLines(at and { x = at.x, y = at.y + 0.1, z = at.z - 14 } or { x = 0, y = 1.1, z = 0 })
     end
-    local signature = JSON.encode(lines)
+    local signature = Store.campaign and #lines > 0 and JSON.encode(Map.drawing()) or ""
     if signature == drawnMap then return end
     drawnMap = signature
+    -- Lines on an object are drawn in its own space, which is scaled and turned with it.
+    if host then
+        for _, line in ipairs(lines) do
+            for i, p in ipairs(line.points) do line.points[i] = host.positionToLocal(p) end
+        end
+    end
     if host then host.setVectorLines(lines) else Global.setVectorLines(lines) end
 end
 
 -- Two trackers on one table would fight over the screen. The first one loaded
 -- runs; a second keeps its own campaign safe and stays asleep.
 local RUNNING = "crusadeTrackerRunning"
-local asleep = false
+local awake = false
 
 local function claimTable(guid)
-    local running = Global.getVar(RUNNING)
-    if running and running ~= guid and (running == "Global" or getObjectFromGUID(running)) then return false end
-    Global.setVar(RUNNING, guid)
-    return true
+    local ok, free = pcall(function()
+        local running = Global.getVar(RUNNING)
+        if running and running ~= guid and (running == "Global" or getObjectFromGUID(running)) then return false end
+        Global.setVar(RUNNING, guid)
+        return true
+    end)
+    return not ok or free
 end
 
-function onLoad(savedData)
+local function start()
     local host, guid = hostObject()
-    if host then App.prefix = guid .. "/" end
-    math.randomseed(os.time())
-    local ok, err = pcall(Store.load, savedData)
-    if not ok then log("Crusade Tracker: load failed: " .. tostring(err)) end
     if not claimTable(guid or "Global") then
-        asleep = true
         broadcastToAll("There is already a Crusade Tracker on this table. Delete one, then save and reload, to use the other.", { 1, 0.5, 0.45 })
         return
+    end
+    awake = true
+    App.locate = function()
+        local _, now = hostObject()
+        return now and now .. "/" or ""
     end
     App.afterRender = function()
         local drawn, reason = pcall(drawMap)
@@ -75,12 +85,28 @@ function onLoad(savedData)
     end
 end
 
+function onLoad(savedData)
+    math.randomseed(os.time())
+    local ok, err = pcall(Store.load, savedData)
+    if not ok then
+        Store.loadError = "The saved data is damaged."
+        log("Crusade Tracker: load failed: " .. tostring(err))
+    end
+    -- An object's GUID is final only once it has finished spawning.
+    local host = hostObject()
+    if host then
+        Wait.condition(start, function() return not host.spawning end, 5, start)
+    else
+        start()
+    end
+end
+
 function onSave()
     return Store.serialize()
 end
 
 function onChat(message, player)
-    if asleep then return end
+    if not awake then return end
     if tostring(message):lower():match("^%s*!crusade%s*$") then
         App.toggle(player.color)
         return false
@@ -88,10 +114,15 @@ function onChat(message, player)
 end
 
 function onDestroy()
-    if asleep then return end
-    Global.setVar(RUNNING, nil)
+    if not awake then return end
+    pcall(function() Global.setVar(RUNNING, nil) end)
     App.remove()
 end
+
+-- Someone took, changed or left a seat: close windows that are no longer theirs.
+local function seatsChanged() if awake then App.requestRender() end end
+function onPlayerChangeColor() seatsChanged() end
+function onPlayerDisconnect() Wait.frames(seatsChanged, 1) end
 
 function crusadeTrackerClick(player, _, id) App.onClick(player, id) end
 function crusadeTrackerInput(player, value, id) App.onInput(player, value, id) end

@@ -35,7 +35,6 @@ function DataModel.createCampaign(name, rules)
         drafts = {},     -- battle being entered, keyed by seat colour (survives a reload)
         hexes = {},      -- keyed "column,row"
         settings = { locked = false, tableMap = false },
-        undo = nil,      -- restores the state before the last battle
     }
 end
 
@@ -61,6 +60,7 @@ function DataModel.createPlayer(data, rules)
         upgrades = {},       -- array of { name, cost, currency }
         stance = nil,
         mapHex = nil,        -- "column,row" of the army token
+        movedRound = nil,    -- round in which the army last moved
         orderOfBattle = {},  -- array of unit ids
         joinedDate = os.time(),
     }
@@ -113,6 +113,20 @@ end
 -- @return table Hex
 function DataModel.createHex()
     return { name = "", active = true, controlledBy = nil, notes = "" }
+end
+
+--- Create an empty battle draft (see Battle.newDraft)
+-- @return table Draft
+function DataModel.createDraft()
+    return { step = 1, size = "Strike Force", mission = "", notes = "", participants = {},
+             kills = {}, destroyed = {}, marked = {}, bonusXP = {}, outOfAction = {} }
+end
+
+--- Create an empty battle record. Also fills gaps in records from older saves.
+-- @return table Battle
+function DataModel.createBattle()
+    return { size = "", mission = "", notes = "", phase = 1, participants = {}, kills = {}, destroyed = {}, marked = {},
+             xp = {}, outOfAction = {}, unitNames = {} }
 end
 
 return DataModel
