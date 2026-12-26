@@ -17,7 +17,7 @@ The game runs MoonSharp, which differs from the standard Lua the tests used. Non
 |---|---|---|
 | S1 | Every 9 and `:` typed was corrupted, and many accented letters vanished | Characters are handled one by one (`Utils.mapChars`) |
 | S1 | Map and Record battle failed to open when the map was on | Fixed |
-| S1 | Tests ran on standard Lua only | `npm test` also runs them on MoonSharp |
+| S2 | Tests ran on standard Lua only | `npm test` also runs them on MoonSharp |
 | S2 | Shortening a name could cut a character in half and spoil the window | `Utils.clip` |
 | S2 | Text lists with long lines, a New Recruit header or a long bracket could not be imported (partly caused by an earlier fix in this review) | Fixed |
 | S3 | Some Cyrillic letters and "č" were dropped from names | Fixed |
@@ -27,7 +27,7 @@ The game runs MoonSharp, which differs from the standard Lua the tests used. Non
 | Severity | Was | Now |
 |---|---|---|
 | S1 | A battle could save halfway if a unit's card changed while it was entered | Everything is worked out before anything is changed |
-| S1 | A unit could be destroyed for good while it still had an honour to pick | Refused until the honour is picked |
+| S2 | A unit could be destroyed for good while it still had an honour to pick | Refused until the honour is picked |
 | S2 | Hand-set results could leave a game without a winner, or teammates playing each other with the wrong result | Results are checked per side |
 | S2 | Imported Epic Heroes, Swarms and Fortifications gained XP | Switched off, with a "Gains XP" button for plain text lists |
 | S2 | Removing an honour always gave the pick back | Asks: lost, or picked by mistake |
@@ -48,7 +48,7 @@ The game runs MoonSharp, which differs from the standard Lua the tests used. Non
 | S2 | Windows opened before the campaign was locked still worked | Buttons and questions check again when pressed |
 | S2 | Changing a player's seat colour gave their force to whoever sat there | Forces belong to a Steam account |
 | S2 | A late click could hit another row | Button ids change whenever the rows do |
-| S2 | Two people answering "Undo battle?" undid two battles; the same with "Next round" | Only the battle or round that was asked about |
+| S2 | Two people answering "Undo battle" undid two battles; the same with "Next round" | Only the battle or round that was asked about |
 | S2 | Two people editing one rules list could overwrite each other's entries and players' resources | The later one is refused with a message |
 | S2 | Starting a battle from the map threw away a half-entered one | Asks first |
 | S3 | A half-entered battle belonged to the seat | It belongs to the person |
@@ -73,7 +73,7 @@ The game runs MoonSharp, which differs from the standard Lua the tests used. Non
 
 ### Changed: tests and tools
 
-- 58 tests became 121, on both interpreters. The imitation of TTS now refuses what MoonSharp refuses.
+- 46 tests became 121, on both interpreters. The imitation of TTS now refuses what MoonSharp refuses.
 - The screens include a campaign as full as it gets, with 3v3 battles.
 - CI installs mono, pins Playwright and may only read the repository. `npm audit` reports nothing.
 
