@@ -16,6 +16,7 @@ local Map = require("src/crusade/Map")
 local Vault = require("src/persistence/Vault")
 
 local C = Kit.COLOR
+local TESTS_PER_PAGE = 4
 local STEPS = { "Setup", "Armies", "Results", "Aftermath", "Confirm" }
 local RESULT_TEXT = { win = "Win", loss = "Loss", draw = "Draw" }
 local RESULT_COLOR = { win = C.good, loss = C.bad, draw = C.info }
@@ -52,11 +53,10 @@ steps[1] = function(ctx, draft)
         if #matchups > 0 then nodes[#nodes + 1] = Kit.heading("Matchups on the map") end
         for i = 1, math.min(5, #matchups) do
             local m = matchups[i]
-            nodes[#nodes + 1] = ctx:button(m.a.name .. " vs " .. m.b.name .. " at " .. Map.label(m.hex) .. (m.contact == "same" and " (same hex)" or " (next to each other)") .. (m.played and " · played" or ""), function()
-                while #draft.participants > 0 do Battle.toggleParticipant(draft, draft.participants[1].playerId) end
-                Battle.toggleParticipant(draft, m.a.id)
-                Battle.toggleParticipant(draft, m.b.id)
-                draft.hex = m.hex
+            nodes[#nodes + 1] = ctx:button(Kit.clip(m.a.name, 18) .. " vs " .. Kit.clip(m.b.name, 18) .. " at " .. Kit.clip(Map.label(m.hex), 20) .. (m.contact == "same" and " (same hex)" or " (next to each other)") .. (m.played and " · played" or ""), function()
+                local a, b = Battle.participant(draft, m.a.id), Battle.participant(draft, m.b.id)
+                if a and b and #draft.participants == 2 then draft.hex = m.hex return end
+                ctx:startBattle({ m.a.id, m.b.id }, m.hex)
             end, { align = "Left" })
         end
     end
@@ -81,6 +81,7 @@ steps[2] = function(ctx, draft)
     local roster = Campaign.roster(p.playerId)
     local nodes = { tabs, Kit.row({
         Kit.text(Kit.count(#p.units, "unit") .. ", " .. points .. " of " .. limit .. " pts", { bold = true, color = points > limit and C.bad or C.text }),
+        ctx:button("Last army", function() if not Battle.repeatArmy(draft, p.playerId) then ctx:notify("This player has no earlier battle.") end end, { w = 110 }),
         ctx:button("Whole force", function() for _, u in ipairs(roster) do if not Utils.indexOf(p.units, u.id) then Battle.toggleUnit(draft, p.playerId, u.id) end end end, { w = 130 }),
         ctx:button("Clear", function() while #p.units > 0 do Battle.toggleUnit(draft, p.playerId, p.units[1]) end end, { w = 90, disabled = #p.units == 0 }),
     }, { h = 34 }) }
@@ -106,9 +107,10 @@ steps[3] = function(ctx, draft)
     local function vp(d) p.victoryPoints = Utils.clamp(p.victoryPoints + d, 0, 999) end
     nodes[2] = Kit.row({
         Kit.text("Victory points", { w = 104 }),
-        ctx:button("-10", function() vp(-10) end, { again = true, w = 42 }), ctx:button("-1", function() vp(-1) end, { again = true, w = 36 }),
-        Kit.text(p.victoryPoints, { w = 46, align = "Center", bold = true, size = 18 }),
-        ctx:button("+1", function() vp(1) end, { again = true, w = 36 }), ctx:button("+5", function() vp(5) end, { again = true, w = 38 }), ctx:button("+10", function() vp(10) end, { again = true, w = 42 }),
+        ctx:button("-1", function() vp(-1) end, { again = true, w = 36 }),
+        ctx:input("victoryPoints", { form = p, id = "vp_" .. p.playerId, number = true, limit = 3, w = 70, size = 17, redraw = true,
+            parse = function(text) return Utils.clamp(Utils.toInt(text, 0), 0, 999) end }),
+        ctx:button("+1", function() vp(1) end, { again = true, w = 36 }), ctx:button("+5", function() vp(5) end, { again = true, w = 38 }),
         ctx:choice({ { "auto", "By VP" }, { "win", "Win" }, { "draw", "Draw" }, { "loss", "Loss" } }, p.result or "auto", function(r) p.result = r ~= "auto" and r or nil end, { size = 13 }),
         Kit.text(RESULT_TEXT[Battle.result(draft, p)], { w = 46, align = "Center", bold = true, color = RESULT_COLOR[Battle.result(draft, p)] }),
     }, { h = 36, spacing = 4 })
@@ -116,12 +118,12 @@ steps[3] = function(ctx, draft)
     local head = Kit.header({ { "Unit" }, { "Enemy units killed", 126, "Center" }, { "Bonus XP", 116, "Center" }, { "Marked", 84, "Center" }, { "Destroyed", 96, "Center" } })
     head.attributes.padding = "10 8 0 0"
     nodes[4] = head
-    local items, pager = ctx:page(p.units, 11, "battle")
+    local items, pager = ctx:page(p.units, 8, "battle")
     for _, id in ipairs(items) do
         local u, unitId = Store.campaign.units[id], id
         local function count(map) return function(d) map[unitId] = math.max(0, (map[unitId] or 0) + d) if map[unitId] == 0 then map[unitId] = nil end end end
         nodes[#nodes + 1] = Kit.row({
-            Kit.text(Kit.clip(u.name, 28), { bold = true, size = 14 }),
+            Kit.text(Kit.clip(u.name, 34), { bold = true, size = 14 }),
             ctx:stepper(draft.kills[id] or 0, count(draft.kills), { min = 0, w = 126 }),
             ctx:stepper(draft.bonusXP[id] or 0, count(draft.bonusXP), { min = 0, w = 116, disabled = not u.canGainXP }),
             ctx:check("Marked", draft.marked[id], function() ctx:report(Battle.toggleMarked(draft, p, unitId)) end, { w = 84, size = 13, disabled = not Progression.canBeMarked(u, Store.campaign.ruleset) }),
@@ -140,12 +142,12 @@ steps[4] = function(ctx, draft)
     local nodes = { Kit.row({ Kit.text("Destroyed units test on a D6: " .. rules.outOfActionPass .. "+ passes."),
         ctx:button("Roll all", function() for _, u in ipairs(list) do if not draft.outOfAction[u.id] then Battle.recordTest(draft, u.id, math.random(6)) end end end, { w = 120, style = "primary", disabled = #list == 0 }) }, { h = 34 }) }
     if #list == 0 then nodes[2] = Kit.card({ Kit.text("No units need an Out of Action test.", { h = 30 }) }) end
-    local items, pager = ctx:page(list, 4, "tests")
+    local items, pager = ctx:page(list, TESTS_PER_PAGE, "tests")
     for _, u in ipairs(items) do
         local test, cells = draft.outOfAction[u.id], {}
         local modifier = Progression.outOfActionModifier(u, rules)
         local owner = Store.campaign.players[u.ownerId]
-        local rows = { Kit.row({ Kit.seat(owner, { h = 26, text = Kit.clip(u.name, 26) .. " · " .. Kit.clip(owner.name, 12) }), Kit.text(modifier ~= 0 and Utils.signed(modifier) .. " to the roll" or "", { w = 110, color = C.bad, size = 14 }),
+        local rows = { Kit.row({ Kit.seat(owner, { h = 26, text = Kit.clip(u.name, 30) .. " · " .. Kit.clip(owner.name, 10) }), Kit.text(modifier ~= 0 and Utils.signed(modifier) .. " to the roll" or "", { w = 110, color = C.bad, size = 14 }),
             Kit.text(test and "Rolled " .. test.roll .. (test.passed and ": recovered" or ": failed") or "Roll here, or enter your dice", { w = 230, align = "Right", bold = test ~= nil, color = test and (test.passed and C.good or C.bad) or C.muted }) }, { h = 26 }) }
         cells[1] = ctx:button("Roll", function() Battle.recordTest(draft, u.id, math.random(6)) end, { w = 90, style = "primary", disabled = test ~= nil })
         for n = 1, 6 do cells[#cells + 1] = ctx:button(n, function() Battle.recordTest(draft, u.id, n) end, { w = 44, style = test and test.roll == n and "active" or "normal" }) end
@@ -156,15 +158,15 @@ steps[4] = function(ctx, draft)
                 rows[3] = Kit.text("No scar slots and no honours left: this unit is permanently destroyed.", { color = C.bad, bold = true, h = 32 })
             else
                 local options = {}
-                if Battle.canTakeScar(u) then for _, s in ipairs(Progression.availableScars(u, rules)) do options[#options + 1] = { "scar", s.name, s.name } end end
-                for _, h in ipairs(u.battleHonours) do options[#options + 1] = { "blow", h.id, "Lose " .. h.name } end
+                if Battle.canTakeScar(u) then for _, s in ipairs(Progression.availableScars(u, rules)) do options[#options + 1] = { "scar", s.name, "Battle Scar: " .. s.name .. ". " .. (s.description or "") } end end
+                for _, h in ipairs(u.battleHonours) do options[#options + 1] = { "blow", h.id, "Devastating Blow: lose " .. h.name .. (h.weapon and " on the " .. h.weapon or "") } end
                 local at = 1
                 for i, o in ipairs(options) do if test.choice == o[1] and test.value == o[2] then at = i end end
                 local chosen = test.choice and options[at]
                 local function pick(i) i = (i - 1) % #options + 1 Battle.resolveTest(draft, u.id, options[i][1], options[i][2]) end
                 rows[3] = Kit.row({ Kit.text("Price", { w = 50, color = C.muted }),
                     ctx:button("<", function() pick(chosen and at - 1 or #options) end, { w = 36 }),
-                    Kit.text(chosen and Kit.clip((chosen[1] == "scar" and "Battle Scar: " or "Devastating Blow: ") .. chosen[3], 52) or not Battle.canTakeScar(u) and "Choose an honour to lose" or "Choose a scar" .. (#u.battleHonours > 0 and ", or an honour to lose" or ""), { align = "Center", bold = chosen ~= nil, color = chosen and C.bad or C.gold }),
+                    Kit.text(chosen and Kit.clip(chosen[3], 105) or not Battle.canTakeScar(u) and "Choose an honour to lose" or "Choose a scar" .. (#u.battleHonours > 0 and ", or an honour to lose" or ""), { align = "Center", bold = chosen ~= nil, size = chosen and 13 or 15, color = chosen and C.bad or C.gold }),
                     ctx:button(">", function() pick(chosen and at + 1 or 1) end, { w = 36 }),
                     ctx:button("Random scar", function()
                         local scars = Progression.availableScars(u, rules)
@@ -181,29 +183,34 @@ steps[4] = function(ctx, draft)
 end
 
 steps[5] = function(ctx, draft)
-    local rules, nodes = Store.campaign.ruleset, {}
+    local rules, nodes, captor = Store.campaign.ruleset, {}, Battle.captor(draft)
     local rows = {}
     for _, p in ipairs(draft.participants) do
-        local player, result = Store.campaign.players[p.playerId], Battle.result(draft, p)
-        local gains = { "+" .. (rules.rpPerBattle + (result == "win" and rules.rpWin or 0)) .. " RP" }
-        local points = ({ win = rules.pointsWin, draw = rules.pointsDraw, loss = rules.pointsLoss })[result]
-        if points > 0 then gains[#gains + 1] = "+" .. points .. " campaign points" end
-        for _, r in ipairs(rules.resources) do
-            local n = (r.perBattle or 0) + (result == "win" and (r.perWin or 0) or 0)
-            if n > 0 then gains[#gains + 1] = "+" .. n .. " " .. r.name end
+        local player, r = Store.campaign.players[p.playerId], Battle.rewards(draft, p)
+        local result = r.result
+        local gains = { "+" .. r.rp .. " RP" .. (r.rp == 0 and rules.rpPerBattle > 0 and " (at the cap)" or "") }
+        if captor == player then gains[#gains + 1] = "takes " .. Map.label(draft.hex) end
+        if r.campaignPoints > 0 then gains[#gains + 1] = "+" .. Kit.count(r.campaignPoints, "campaign point") end
+        for _, res in ipairs(rules.resources) do
+            if r.resources[res.name] then gains[#gains + 1] = "+" .. r.resources[res.name] .. " " .. res.name end
         end
         nodes[#nodes + 1] = Kit.row({ Kit.seat(player, { w = 210, text = Kit.clip(player.name, 20) }), Kit.text(RESULT_TEXT[result], { w = 50, bold = true, color = RESULT_COLOR[result] }),
             Kit.text(p.victoryPoints .. " VP", { w = 64 }), Kit.text(Kit.clip(table.concat(gains, ", "), 56), { size = 14, color = C.muted }) }, { h = 32, pad = "12 8 2 2", color = C.card })
         for _, id in ipairs(p.units) do
             local u = Store.campaign.units[id]
             local xp, parts = Battle.xpFor(draft, p, u)
-            rows[#rows + 1] = { u = u, player = player, xp = xp, why = table.concat(parts, ", ") }
+            local fate = Battle.outcome(draft, u)
+            if fate == "Passed" then fate = nil end
+            local rank = Progression.rankFor({ experiencePoints = u.experiencePoints + xp, isCharacter = u.isCharacter, hasLegendaryVeterans = u.hasLegendaryVeterans }, rules)
+            if rank > u.rank then table.insert(parts, 1, "becomes " .. Library.RANKS[rank]) end
+            rows[#rows + 1] = { u = u, player = player, xp = xp, fate = fate, up = rank > u.rank, why = table.concat(parts, ", ") }
         end
     end
-    local items, pager = ctx:page(rows, 9, "review")
+    local items, pager = ctx:page(rows, math.max(2, math.min(9, math.floor((480 - 40 * #draft.participants) / 36))), "review")
     for _, r in ipairs(items) do
         nodes[#nodes + 1] = Kit.row({ Kit.swatch(Library.colorHex(r.player.color), { w = 8 }), Kit.text(Kit.clip(r.u.name, 30), { w = 240, size = 14 }), Kit.text("+" .. r.xp .. " XP", { w = 64, bold = true, color = r.xp > 0 and C.good or C.muted }),
-            Kit.text(Kit.clip(r.why, 58), { size = 13, color = C.muted }) }, { h = 28 })
+            r.fate and Kit.text(Kit.clip(r.fate, 28), { w = 186, size = 13, bold = true, color = C.bad }) or Kit.space({ w = 1 }),
+            Kit.text(Kit.clip(r.why, r.fate and 32 or 58), { size = 13, color = r.up and C.gold or C.muted }) }, { h = 28 })
     end
     nodes[#nodes + 1] = pager
     nodes[#nodes + 1] = Kit.row({ Kit.text("Battle notes", { w = 104, top = true }), ctx:input("notes", { form = draft, multiline = true, limit = 600, placeholder = "What happened? (optional)" }) }, { h = 70 })
@@ -217,12 +224,24 @@ App.register("battle", {
         if #Campaign.players() < 2 then
             return { Kit.text("A battle needs at least two players.", { h = 30 }), Kit.row({ ctx:button("Add players", function() ctx:go("settings") end, { w = 160, style = "primary" }), Kit.space() }) }
         end
-        local draft = c.drafts[ctx.color]
-        if not draft then
-            draft = Battle.newDraft()
-            draft.step = 1
-            c.drafts[ctx.color] = draft
+        if c.finished then
+            return { Kit.text("This campaign is finished: " .. c.finished .. ".", { h = 30, bold = true }), Kit.text("Reopen it on the dashboard to record more battles.", { h = 30, color = C.muted }) }
         end
+        local draft = ctx:draft()
+        if not draft then
+            local own = Campaign.playerForSeat(ctx.color, Player[ctx.color].steam_id)
+            draft = Battle.newDraft(own and { own.id } or {})
+            ctx:setDraft(draft)
+        end
+        -- When locked, players record only battles they fought in.
+        local function allowed()
+            if ctx:canOrganise() then return true end
+            local own = Campaign.playerForSeat(ctx.color, Player[ctx.color].steam_id)
+            if own and Battle.participant(draft, own.id) then return true end
+            ctx:notify("The campaign is locked: you can only record your own battles.")
+            return false
+        end
+        local function forward() draft.step, v.pages = draft.step + 1, {} end
         Battle.prune(draft)
         if draft.step > 1 and #draft.participants < 2 then draft.step = 1 end
         local progress = {}
@@ -234,26 +253,31 @@ App.register("battle", {
         nodes[#nodes + 1] = Kit.space()
         nodes[#nodes + 1] = Kit.row({
             ctx:button(draft.step == 1 and "Start again" or "Previous", function()
-                if draft.step == 1 then c.drafts[ctx.color] = nil else draft.step, v.pages = draft.step - 1, {} end
+                if draft.step > 1 then draft.step, v.pages = draft.step - 1, {} return end
+                if not Battle.isStarted(draft) then return ctx:setDraft(nil) end
+                ctx:confirm("Clear everything entered for this battle?", "Clear it", function() ctx:setDraft(nil) end)
             end, { w = 140 }),
             Kit.space(),
             ctx:button(draft.step == #STEPS and "Save battle" or "Next", function()
                 if draft.step < #STEPS then
-                    local ok, reason = Battle.validate(draft, draft.step)
-                    if not ok then return ctx:notify(reason) end
-                    for _, p in ipairs(draft.participants) do
-                        if draft.step == 1 and not ctx:canEdit(p.playerId) and not ctx:canOrganise() then
-                            local own = Campaign.playerForSeat(ctx.color, Player[ctx.color].steam_id)
-                            if not own or not Battle.participant(draft, own.id) then return ctx:notify("The campaign is locked: you can only record your own battles.") end
+                    local ok, reason, unitId = Battle.validate(draft, draft.step)
+                    if not ok then
+                        for i, u in ipairs(Battle.unitsToTest(draft)) do
+                            if u.id == unitId then v.pages.tests = math.ceil(i / TESTS_PER_PAGE) end
                         end
+                        return ctx:notify(reason)
                     end
-                    draft.step, v.pages = draft.step + 1, {}
-                    return
+                    if not allowed() then return end
+                    -- Both players may record the same game. Ask now, before the typing.
+                    local twin = draft.step == 1 and Battle.duplicateOf(draft)
+                    if not twin or draft.twin == twin.id then return forward() end
+                    return ctx:confirm("These players already have a battle this round: " .. Battle.headline(twin, 90) .. ". Is this another game?", "Another game", function() draft.twin = twin.id forward() end)
                 end
+                if not allowed() then return end
                 local function save()
                     local record, reason = Battle.commit(draft)
                     if not record then return ctx:notify(reason) end
-                    c.drafts[ctx.color] = nil
+                    ctx:setDraft(nil)
                     local safe = Vault.backup()
                     v.stack = {}
                     ctx:go("battleDetail", { battleId = record.id })
@@ -262,8 +286,8 @@ App.register("battle", {
                     broadcastToAll(Battle.headline(record), { 0.88, 0.72, 0.35 })
                 end
                 local twin = Battle.duplicateOf(draft)
-                if not twin then return save() end
-                ctx:confirm("These players already have a battle this round: " .. Battle.headline(twin) .. ". Is this another game?", "Save another", save)
+                if not twin or draft.twin == twin.id then return save() end
+                ctx:confirm("These players already have a battle this round: " .. Battle.headline(twin, 90) .. ". Is this another game?", "Save another", save)
             end, { w = 160, style = "primary", bold = true }),
         }, { h = 42 })
         return nodes
@@ -275,14 +299,14 @@ App.register("history", {
     build = function(ctx)
         local c, list = Store.campaign, {}
         for i = #c.battles, 1, -1 do list[#list + 1] = c.battles[i] end
-        local nodes = { Kit.row({ Kit.text(Kit.count(#list, "battle") .. " recorded", { color = C.muted }), ctx:button("Record battle", function() ctx:go("battle") end, { w = 150, style = "primary" }) }, { h = 36 }) }
+        local nodes = { Kit.row({ Kit.text(Kit.count(#list, "battle") .. " recorded", { color = C.muted }), ctx:button("Record battle", function() ctx:go("battle") end, { w = 150, style = "primary", disabled = c.finished ~= nil }) }, { h = 36 }) }
         local items, pager = ctx:page(list, 9, "history")
         for _, b in ipairs(items) do
             local scores = {}
-            for _, p in ipairs(b.participants) do scores[#scores + 1] = p.name .. " " .. p.victoryPoints end
+            for _, p in ipairs(b.participants) do scores[#scores + 1] = Kit.clip(p.name, math.max(5, math.floor(56 / #b.participants) - 5)) .. " " .. p.victoryPoints end
             nodes[#nodes + 1] = Kit.row({
-                Kit.column({ Kit.text(Kit.clip(Battle.headline(b), 70), { bold = true, h = 20 }),
-                    Kit.text(Kit.clip(Utils.formatDate(b.date) .. " · Round " .. (b.phase or 1) .. " · " .. (b.size or "") .. ((b.mission or "") ~= "" and " · " .. b.mission or "") .. " · " .. table.concat(scores, ", "), 88), { size = 13, h = 18, color = C.muted }) }, { spacing = 2 }),
+                Kit.column({ Kit.text(Battle.headline(b, 72), { bold = true, h = 20 }),
+                    Kit.text(Kit.clip(table.concat(scores, ", ") .. " · Round " .. (b.phase or 1) .. " · " .. Utils.formatDate(b.date) .. ((b.mission or "") ~= "" and " · " .. b.mission or ""), 92), { size = 13, h = 18, color = C.muted }) }, { spacing = 2 }),
                 ctx:button("Open", function() ctx:go("battleDetail", { battleId = b.id }) end, { w = 80 }),
             }, { h = 52, pad = "12 8 6 6", color = C.card })
         end
@@ -305,28 +329,62 @@ App.register("battleDetail", {
         local place = b.hex and Map.enabled() and " · " .. Map.label(b.hex) or ""
         local nodes = { Kit.row({ Kit.text(Kit.clip(Utils.formatDate(b.date) .. " · Round " .. (b.phase or 1) .. " · " .. (b.size or "") .. ((b.mission or "") ~= "" and " · " .. b.mission or "") .. place, 80), { color = C.muted }),
             ctx:button("Undo battle", function()
-                ctx:confirm("Undo battle " .. (b.number or "") .. "? The XP, tallies, scars, RP and territory it gave are taken back. Purchases, honours and edits made since then stay.", "Undo battle", function() ctx:report(Battle.undoLast()) end)
+                local function leave() ctx:go("history") ctx.view.stack = {} end
+                ctx:confirm("Undo battle " .. (b.number or "") .. "? The XP, tallies, scars, RP and territory it gave are taken back. Purchases, honours and edits made since then stay.", "Undo battle",
+                    function() if ctx:report(Battle.undoLast()) then leave() end end,
+                    { "Undo and correct it", function()
+                        if Battle.isStarted(ctx:draft()) then return ctx:notify("Finish or clear the battle you are entering first.") end
+                        local draft, message = Battle.reopen()
+                        if not draft then return ctx:notify(message) end
+                        ctx:setDraft(draft)
+                        leave()
+                        ctx:go("battle")
+                        ctx:notify(message .. " Correct it and save it again.", true)
+                    end })
             end, { w = 130, disabled = not last or not ctx:canOrganise() }) }, { h = 34 }) }
-        local rows = {}
+        local rows, waiting, written = {}, {}, (b.notes or "") ~= ""
+        for _, p in ipairs(b.participants) do
+            written = written or (p.agendas or "") ~= ""
+            for _, id in ipairs(p.units) do
+                local u = c.units[id]
+                if u and u.pendingHonours > 0 and not u.isFallen then waiting[#waiting + 1] = u end
+            end
+        end
+        if written or #waiting > 0 then
+            nodes[#nodes + 1] = Kit.row({
+                written and ctx:choice({ { false, "Units" }, { true, "Notes and agendas" } }, ctx.params.notes or false, function(on) ctx.params.notes = on end, { w = 330 }) or Kit.space({ w = 1 }),
+                Kit.space(),
+                #waiting > 0 and ctx:button("Pick honours (" .. #waiting .. ")", function() ctx:go("honours") end, { w = 170, style = "primary" }) or Kit.space({ w = 1 }) }, { h = 34 })
+        end
+        if ctx.params.notes and written then
+            if (b.notes or "") ~= "" then nodes[#nodes + 1] = Kit.card({ Kit.heading("Notes"), Kit.text(b.notes, { top = true, h = 130, size = 14 }) }) end
+            local noted = {}
+            for _, p in ipairs(b.participants) do if (p.agendas or "") ~= "" then noted[#noted + 1] = p end end
+            local items, pager = ctx:page(noted, 5, "agendas")
+            for _, p in ipairs(items) do
+                nodes[#nodes + 1] = Kit.card({ Kit.text("Agendas: " .. p.name, { bold = true, size = 14, h = 20 }), Kit.text(p.agendas, { top = true, size = 13, h = 34, color = C.muted }) }, { pad = "12 12 4 4", spacing = 2 })
+            end
+            nodes[#nodes + 1] = pager
+            return nodes
+        end
         for _, p in ipairs(b.participants) do
             nodes[#nodes + 1] = Kit.row({ Kit.seat({ color = p.color or "Grey", name = p.name }, { w = 220, text = Kit.clip(p.name, 20) }), Kit.text(RESULT_TEXT[p.result], { w = 60, bold = true, color = RESULT_COLOR[p.result] }),
-                Kit.text(p.victoryPoints .. " VP", { w = 70 }), Kit.text((p.agendas or "") ~= "" and Kit.clip("Agendas: " .. p.agendas, 50) or "", { size = 13, color = C.muted }) }, { h = 34, pad = "12 8 2 2", color = C.card })
+                Kit.text(p.victoryPoints .. " VP", { w = 70 }), Kit.text("+" .. (p.rp or 0) .. " RP" .. ((p.campaignPoints or 0) > 0 and ", +" .. Kit.count(p.campaignPoints, "campaign point") or ""), { size = 13, color = C.muted }) }, { h = 34, pad = "12 8 2 2", color = C.card })
             for _, id in ipairs(p.units) do rows[#rows + 1] = { id = id, color = p.color or "Grey" } end
         end
         if b.captured and c.players[b.captured] then nodes[#nodes + 1] = Kit.text(c.players[b.captured].name .. " captured " .. Map.label(b.hex) .. ".", { color = C.gold }) end
         nodes[#nodes + 1] = Kit.header({ { "", 8 }, { "Unit" }, { "XP", 60, "Center" }, { "Kills", 60, "Center" }, { "Outcome", 330 } })
-        local items, pager = ctx:page(rows, 11, "detail")
+        local items, pager = ctx:page(rows, math.max(3, math.min(11, math.floor((508 - 42 * #b.participants) / 38))), "detail")
         for _, r in ipairs(items) do
             local u, id = c.units[r.id], r.id
             local out = b.outOfAction[id]
-            local outcome = (b.marked[id] and "Marked for Greatness. " or "") .. (b.destroyed[id] and "Destroyed" .. (out and ": rolled " .. out.roll .. ", " .. out.outcome or "") or "Survived")
+            local outcome = (b.destroyed[id] and (out and (out.outcome == "Passed" and "Destroyed, recovered" or out.outcome) .. " (rolled " .. out.roll .. ")" or "Destroyed") or "Survived") .. (b.marked[id] and ". Marked for Greatness" or "")
             nodes[#nodes + 1] = Kit.row({ Kit.swatch(Library.colorHex(r.color), { w = 8 }),
                 ctx:button(Kit.clip(b.unitNames[id] or (u and u.name) or "Unknown unit", 34), function() ctx:go("unit", { unitId = id }) end, { style = "link", align = "Left", size = 14, disabled = u == nil }),
                 Kit.text("+" .. (b.xp[id] or 0), { w = 60, align = "Center" }), Kit.text(b.kills[id] or 0, { w = 60, align = "Center" }),
                 Kit.text(Kit.clip(outcome, 48), { w = 330, size = 13, color = b.destroyed[id] and C.bad or C.muted }) }, { h = 30 })
         end
         nodes[#nodes + 1] = pager
-        if (b.notes or "") ~= "" then nodes[#nodes + 1] = Kit.card({ Kit.text(Kit.clip(b.notes, 330), { top = true, h = 58, size = 14 }) }) end
         return nodes
     end,
 })

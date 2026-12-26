@@ -74,4 +74,62 @@ function Scenario.build(battles)
     return c
 end
 
+local CROWD = { "White", "Red", "Blue", "Green", "Yellow", "Purple", "Pink", "Orange", "Teal", "Brown" }
+
+--- The largest campaign the tracker should still show properly: ten players in
+--- six teams, 24-letter names, 16 units each, full lists, notes and saves.
+function Scenario.crowd()
+    local Mock, Driver = require("tests/harness/tts_mock"), require("tests/harness/driver")
+    local seats, players = {}, {}
+    for i, color in ipairs(CROWD) do seats[i] = { color = color, steam_name = string.char(64 + i) .. ". Commander Maximilian", host = i == 1 } end
+    Mock.seat(seats) Mock.tabs = {} Driver.boot()
+    local Campaign, Battle, Map, Store = require("src/crusade/Campaign"), require("src/crusade/Battle"), require("src/crusade/Map"), require("src/core/Store")
+    local rules = require("src/rules/Ruleset").create("playon")
+    rules.teams, rules.useSites = {}, 1
+    for i = 1, 6 do rules.teams[i] = "The Grand Crusade Host " .. i end
+    rules.resources, rules.upgrades, rules.stances, rules.unitTallies = {}, {}, {}, {}
+    for i = 1, 6 do
+        rules.resources[i] = { name = "Blackstone Fragments " .. i, start = 100, perBattle = 1, perWin = 1 }
+        rules.unitTallies[i] = { name = "Characters slain " .. i }
+    end
+    for i = 1, 9 do
+        rules.upgrades[i] = { name = "Orbital Bombardment Beacon " .. i, cost = 3, currency = rules.resources[(i - 1) % 6 + 1].name, description = "One hex you hold cannot be taken until the end of the next round, whatever the result." }
+        rules.stances[i] = { name = "Aggressive posture " .. i, description = "Commit everything to an all-out assault along the whole of the front line." }
+    end
+    local teams = { 1, 1, 1, 2, 2, 2, 3, 4, 5, 6 }
+    for i, s in ipairs(seats) do players[i] = { name = s.steam_name, color = s.color, steamId = "7656" .. s.color, team = teams[i], faction = "Adeptus Mechanicus Explorators", forceName = "The Hounds of Morkai Unbound" } end
+    local c = Campaign.create({ name = "The Long War for the Vigilus Continuum", description = "Six teams, one world, and no reinforcements.", rules = rules, players = players })
+    local list = Campaign.players()
+    for i, p in ipairs(list) do
+        for j = 1, 16 do
+            Campaign.addUnit(p.id, { name = "Venerable Dreadnought Talon " .. j, unitType = "Venerable Dreadnought", pointsCost = 135, modelCount = 5, isCharacter = j <= 2,
+                equipment = string.rep("Heavy flamer, twin lascannon, Dreadnought combat weapon, ", 4), notes = string.rep("Sworn to the last wall of the old fortress. ", 5) })
+        end
+        p.mapHex = i <= 8 and "3,3" or nil
+        Map.setController(Map.key((i - 1) % 7 + 1, i > 7 and 5 or 1), p.id)
+    end
+    for i = 1, 9 do Campaign.addSite("Orbital Defence Array Number " .. i) end
+    for n = 1, 24 do
+        local draft = Battle.newDraft({ list[1].id, list[2].id, list[4].id, list[5].id })
+        draft.mission, draft.notes = "Take and Hold the Outer Bastion", string.rep("A long story. ", 40)
+        for k, part in ipairs(draft.participants) do
+            part.victoryPoints, part.agendas = 40 + (n * 17 + k * 23) % 50, "Assassins, Behind Enemy Lines, Heroes of the Imperium"
+            for j = 1, 12 do
+                local id = Campaign.roster(part.playerId)[j].id
+                Battle.toggleUnit(draft, part.playerId, id)
+                draft.kills[id] = (n + j) % 2
+            end
+        end
+        assert(Battle.commit(draft))
+    end
+    local hero = Campaign.roster(list[1].id)[1]
+    for i = 1, 6 do Campaign.addHonour(hero.id, { category = "Battle Trait", name = "Unbroken Exemplar of War " .. i, description = "An effect that runs to about sixty characters or so, really." }, true) end
+    for _, s in ipairs({ "Fatigued", "Deep Scars", "Crippling Damage" }) do Campaign.addScar(hero.id, s) end
+    hero.enhancement = { name = "The Blade of the Fallen Star", pointsCost = 25 }
+    local V = require("src/persistence/Vault")
+    for i = 1, 14 do c.name = "The Long War for the Vigilus Continuum " .. i V.archive() end
+    Store.touch()
+    Driver.menu("White")
+end
+
 return Scenario

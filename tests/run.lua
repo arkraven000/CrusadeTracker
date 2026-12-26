@@ -5,9 +5,14 @@ local Mock = require("tests/harness/tts_mock")
 local Driver = require("tests/harness/driver")
 local Scenario = require("tests/harness/scenario")
 local out = Mock.print
-local passed, failed = 0, 0
+local passed, failed, count = 0, 0, 0
+-- "2/4" runs every fourth test, starting at the second, so that parts can run side by side.
+local part, parts = (arg[1] or "1/1"):match("^(%d+)/(%d+)$")
+part, parts = tonumber(part), tonumber(parts)
 
 local function test(name, fn)
+    count = count + 1
+    if count % parts ~= part % parts then return end
     Mock.tabs = {}
     Mock.seat(Scenario.seats)
     local ok, err = xpcall(fn, debug.traceback)
@@ -195,7 +200,7 @@ test("undo takes back only the battle, whatever happened since", function()
     d.B.recordTest(x, b.id, 1) d.B.resolveTest(x, b.id, "scar", "Fatigued")
     assert(d.B.commit(x)) eq(p1.requisitionPoints, 6)
     d.C.updateUnit(b.id, { name = "Renamed" })
-    assert(d.Q.purchase(p2.id, "heroes", b.id, { name = "Cloak", points = "25" }))
+    assert(d.Q.purchase(p2.id, "heroes", b.id, { name = "Cloak", points = "25", anyway = true }))
     d.C.setRule("rank2", 12) d.M.setController("2,2", p2.id)
     assert(d.B.undoLast())
     eq(b.name, "Renamed") eq(b.enhancement.name, "Cloak") eq(#b.battleScars, 0) eq(b.experiencePoints, 0)
@@ -341,6 +346,9 @@ test("a stored version 2 campaign loads and draws on every screen", function()
     eq(#require("src/crusade/Validator").check(), 0) quiet()
 end)
 
+require("tests/rules")({ test = test, eq = eq, domain = domain, duel = duel, Mock = Mock })
+require("tests/window")({ test = test, eq = eq, quiet = quiet, Mock = Mock, Driver = Driver, Scenario = Scenario })
+
 -- Import ----------------------------------------------------------------------
 test("New Recruit JSON import matches the sample list", function()
     local d = domain()
@@ -386,9 +394,9 @@ test("a whole campaign played through the interface", function()
         Driver.type("White", "_name", who .. " Squad") Driver.type("White", "pointsCost", "110") Driver.click("White", "Add unit")
     end
     Driver.menu("White", "Record battle")
-    Driver.click("White", "Ana") Driver.click("White", "Bo") Driver.click("White", "Next")
+    Driver.click("White", "Bo") Driver.click("White", "Next") -- Ana is in already: it is her window
     Driver.click("White", "Whole force") Driver.click("White", "Bo") Driver.click("White", "Whole force") Driver.click("White", "Next")
-    Driver.click("White", "Ana") Driver.click("White", "+10") Driver.click("White", "+", 1) Driver.click("White", "Marked")
+    Driver.click("White", "Ana") Driver.type("White", "vp_", "12") Driver.click("White", "+", 1) Driver.click("White", "Marked")
     Driver.click("White", "Bo") Driver.click("White", "Lost", 2)
     -- A reload in the middle must not lose the battle being entered.
     local text = onSave()
@@ -397,7 +405,7 @@ test("a whole campaign played through the interface", function()
     Driver.menu("White", "Record battle") Driver.click("White", "Next") Driver.click("White", "Next")
     assert(Driver.has("White", "Bo Squad still needs its Out of Action test"))
     Driver.click("White", "1") Driver.click("White", "›") Driver.click("White", "Next") Driver.click("White", "Save battle")
-    eq(#c.battles, 1) assert(Driver.has("White", "Battle saved.")) assert(Driver.has("White", "rolled 1, Scar: Crippling Damage"))
+    eq(#c.battles, 1) assert(Driver.has("White", "Battle saved.")) assert(Driver.has("White", "Scar: Crippling Damage (rolled 1)"))
     Driver.click("White", "Undo battle") Driver.click("White", "Undo battle")
     eq(#c.battles, 0) quiet()
 end)
@@ -484,7 +492,7 @@ test("typed text is saved at once and survives a redraw unharmed", function()
     Driver.boot()
     Scenario.build(0)
     Driver.menu("White", "Record battle") onSave() Driver.type("White", "mission", 'Take "it" & hold') assert(onSave():find("& hold", 1, true))
-    local draft = require("src/core/Store").campaign.drafts.White
+    local _, draft = next(require("src/core/Store").campaign.drafts)
     Driver.click("White", "Ana")
     Driver.walk("White", function(n, a) if n.tag == "InputField" then crusadeTrackerInput(Player.White, a.text, a.id) end end)
     eq(draft.mission, 'Take "it" & hold')
@@ -522,6 +530,7 @@ test("imports a list from the notebook and skips units already added", function(
     Mock.tabs[1] = { title = "Crusade Import", body = f:read("*a"), color = "Grey" }
     f:close()
     Driver.menu("White", "Forces") Driver.click("White", "Import list") Driver.click("White", "Read notebook") Driver.click("White", "Add 15 units")
+    assert(Driver.has("White", "over its Supply Limit")) Driver.click("White", "Add anyway")
     local C = require("src/crusade/Campaign")
     eq(#C.roster(C.players()[1].id), 22)
     eq(Mock.tabs[1].body, "", "the shared tab after an import")
@@ -540,6 +549,8 @@ end)
 test("chat command", function()
     Driver.boot()
     eq(onChat("!crusade", Player.Red), false) Mock.step() assert(Driver.has("Red", "Start a campaign")) eq(onChat("hello", Player.Red), nil)
+    UI.setXmlTable({}) Mock.step() eq(Driver.has("Red", "Start a campaign"), false)
+    onChat("!crusade", Player.Red) Mock.step() assert(Driver.has("Red", "Start a campaign"), "drawn again after another script wiped it")
 end)
 test("the map can be drawn on the table", function()
     Driver.boot()

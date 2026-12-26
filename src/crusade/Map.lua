@@ -142,10 +142,12 @@ end
 
 -- The largest set of pairs in which each player appears at most once.
 local function bestPairs(players, touching)
+    if #players < 2 then return {} end -- table.remove on an empty list is an error in TTS
     local first = table.remove(players, 1)
-    if not first then return {} end
+    local most = math.floor((#players + 1) / 2)
     local best = bestPairs({ unpack(players) }, touching) -- first sits out
     for i, other in ipairs(players) do
+        if #best == most then break end
         if touching(first, other) then
             local rest = { unpack(players) }
             table.remove(rest, i)
@@ -183,6 +185,16 @@ end
 
 local function rgb(hex)
     return { tonumber(hex:sub(2, 3), 16) / 255, tonumber(hex:sub(4, 5), 16) / 255, tonumber(hex:sub(6, 7), 16) / 255 }
+end
+
+--- Switch the map on or off, or resize it
+-- @param rules table Ruleset (live, or one being set up)
+-- @param enabled boolean
+-- @param width number Columns, 3-10
+-- @param height number Rows, 3-9
+function Map.configure(rules, enabled, width, height)
+    rules.map = { enabled = enabled, width = Utils.clamp(width, 3, 10), height = Utils.clamp(height, 3, 9) }
+    Store.touch()
 end
 
 --- What the drawing shows, to tell when it has to be redrawn

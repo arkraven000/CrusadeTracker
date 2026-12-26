@@ -49,11 +49,44 @@ function Utils.fillDefaults(target, defaults)
     return target
 end
 
+-- TTS runs MoonSharp, not PUC Lua. Its strings hold UTF-16 characters, and its
+-- patterns compare only the low byte of each one: "‹" matches "9" and "%s"
+-- matches some Cyrillic letters. So text a player typed never meets a pattern
+-- with a non-ASCII character or %s in it; these helpers go character by character.
+Utils.WIDE = #"é" == 1
+local EACH = Utils.WIDE and "." or "[%z\1-\127\194-\244][\128-\191]*"
+
+--- Replace single characters
+-- @param s string Text
+-- @param map table|function Character -> replacement (nil keeps it), or a function doing the same
+-- @return string
+function Utils.mapChars(s, map) return (tostring(s or ""):gsub(EACH, map)) end
+
+local function blank(byte) return byte == 32 or (byte >= 9 and byte <= 13) end
+
+--- Split text into lines. Not with "(.-)\n": MoonSharp gives up on a ".-" that
+--- has to cross more than about a hundred characters.
+-- @param s string Text
+-- @return table Array of strings
+function Utils.lines(s)
+    local list, from = {}, 1
+    while true do
+        local at = s:find("\n", from, true)
+        list[#list + 1] = s:sub(from, (at or #s + 1) - 1)
+        if not at then return list end
+        from = at + 1
+    end
+end
+
 --- Trim surrounding whitespace
 -- @param s string Text (nil is treated as empty)
 -- @return string Trimmed text
 function Utils.trim(s)
-    return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+    s = tostring(s or "")
+    local from, to = 1, #s
+    while from <= to and blank(s:byte(from)) do from = from + 1 end
+    while to >= from and blank(s:byte(to)) do to = to - 1 end
+    return s:sub(from, to)
 end
 
 --- Clamp a number
@@ -111,6 +144,25 @@ end
 -- @return string Text
 function Utils.signed(n)
     return (n >= 0 and "+" or "") .. tostring(n)
+end
+
+--- Shorten text to a number of characters, without splitting a UTF-8 character
+function Utils.clip(s, max)
+    s = tostring(s or "")
+    local count, i = 0, 1
+    while i <= #s do
+        count = count + 1
+        if count > max then return Utils.trim(s:sub(1, i - 1)) .. "…" end
+        if Utils.WIDE then
+            -- Emoji and fancy letters are two units; half of one is not valid XML.
+            local unit = string.unicode(s, i)
+            i = i + ((unit >= 0xD800 and unit < 0xDC00) and 2 or 1)
+        else
+            local b = s:byte(i)
+            i = i + (b < 0x80 and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4)
+        end
+    end
+    return s
 end
 
 return Utils

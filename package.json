@@ -1,6 +1,6 @@
 {
   "name": "crusade-tracker",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Warhammer 40,000 Crusade campaign tracker for Tabletop Simulator (11th Edition, with fully editable custom rules)",
   "private": true,
   "scripts": {

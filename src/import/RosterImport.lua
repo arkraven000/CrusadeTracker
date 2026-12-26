@@ -90,7 +90,8 @@ end
 
 local SECTIONS = {
     ["CHARACTERS"] = "character", ["CHARACTER"] = "character", ["EPIC HEROES"] = "epic", ["EPIC HERO"] = "epic",
-    ["BATTLELINE"] = "battleline",
+    ["BATTLELINE"] = "battleline", ["SWARM"] = "swarm", ["SWARMS"] = "swarm",
+    ["FORTIFICATION"] = "fortification", ["FORTIFICATIONS"] = "fortification",
 }
 local BULLETS = { "•", "◦", "*", "-", "+" }
 
@@ -101,8 +102,13 @@ local function stripBullet(line)
     return line, nil
 end
 
+-- "ALLIED UNITS": an unbulleted line in capitals, without points, starts a section.
+local function isHeading(line)
+    return line:match("%u%u%u") ~= nil and not line:match("[%l%d]") and not line:match("^WARLORD$")
+end
+
 local function parseText(text)
-    local result, section, current, titleLike, inSection = { units = {} }, nil, nil, false, false
+    local result, section, current, titleLike, inSection = { units = {}, plain = true }, nil, nil, false, false
     local function finish()
         if not current then return end
         if current.isTitle then
@@ -118,13 +124,18 @@ local function parseText(text)
         if #result.units == 1 and not current.section and not current.listed then titleLike = true end
         current = nil
     end
-    for raw in (text:gsub("\r", "") .. "\n"):gmatch("(.-)\n") do
-        local line, bullet = stripBullet(Utils.trim(raw))
-        local head, points, rest = line:match("^(.-)%s*[%(%[]%s*%+?([%d,%.]+)%s*[Pp][Oo]?[Ii]?[Nn]?[Tt][Ss]?%s*[%)%]]%s*:?%s*(.*)$")
+    for _, raw in ipairs(Utils.lines((text:gsub("\r", "")))) do
+        raw = Utils.trim(raw)
+        local line, bullet = stripBullet(raw)
+        -- BattleScribe style headings: "+ Epic Hero +", "++ Army Roster ++".
+        local plus = raw:match("^%++%s*([^%+]+)%s*%++$")
+        if plus then line, bullet = Utils.trim(plus), nil end
+        local from, to, points = line:find("%s*[%(%[]%s*%+?([%d,%.]+)%s*[Pp][Oo]?[Ii]?[Nn]?[Tt][Ss]?%s*[%)%]]%s*:?%s*")
+        local head, rest = from and line:sub(1, from - 1), from and line:sub(to + 1)
         local heading = line:upper():gsub("^#+%s*", ""):gsub("%s*[%(%[].*$", "")
-        if line == "" then
-            -- blank lines carry no meaning
-        elseif not bullet and (SECTIONS[heading] or heading == "OTHER DATASHEETS" or heading == "DEDICATED TRANSPORTS" or heading == "ALLIED UNITS" or line:sub(1, 1) == "#") then
+        if line == "" or line:match("^Exported with") then
+            -- blank lines and the app's footer carry no meaning
+        elseif not bullet and (SECTIONS[heading] or plus or line:sub(1, 1) == "#" or (not head and isHeading(line))) then
             finish()
             section, inSection = SECTIONS[heading], true
         elseif head and not bullet and head ~= "" and not head:match("^Strike Force") and not head:match("^Incursion") and not head:match("^Onslaught") and not head:match("^Combat Patrol") and not head:match("^Enhancement") then
@@ -134,7 +145,8 @@ local function parseText(text)
             if tagged then name, isChar = tagged, true end
             local count, bare = name:match("^(%d+)x%s+(.+)$")
             local unit = { name = bare or name, unitType = bare or name, pointsCost = tonumber((points:gsub("[,%.]", ""))) or 0,
-                           isCharacter = isChar, isEpicHero = section == "epic", isBattleline = section == "battleline" }
+                           isCharacter = isChar, isEpicHero = section == "epic", isBattleline = section == "battleline",
+                           isSwarm = section == "swarm", isFortification = section == "fortification" }
             if count then unit.modelCount = tonumber(count) end
             current = { unit = unit, isTitle = false, gear = {}, outer = 0, nested = false, section = inSection, listed = rest ~= "" }
             if rest ~= "" then current.gear[1] = rest end
@@ -174,7 +186,9 @@ end
 -- @param text string JSON or plain text
 -- @return table|nil, string { units, faction, detachment }, or nil and the reason
 function RosterImport.parse(text)
-    text = Utils.trim(text)
+    -- Web pages and some editors add non-breaking spaces and a byte order mark.
+    text = Utils.trim(Utils.mapChars(text, { ["\194\160"] = " ", ["\239\187\191"] = "", [Utils.WIDE and "\160" or ""] = " " }))
+    if Utils.WIDE and #text > 0 and string.unicode(text, 1) == 0xFEFF then text = text:sub(2) end
     if text == "" then return nil, "Paste an army list first." end
     local first = text:sub(1, 1)
     local ok, result, reason = pcall(first == "{" and parseJSON or parseText, text)

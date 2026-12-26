@@ -79,6 +79,9 @@ local function start()
     if host then
         host.addContextMenuItem("Open Crusade Tracker", function(color) App.toggle(color) end)
     end
+    Store.onFailure = function()
+        broadcastToAll("Crusade Tracker could not save the latest changes. Export the campaign from Settings, then tell the mod's author.", { 1, 0.5, 0.45 })
+    end
     App.requestRender()
     if Store.loadError then
         broadcastToAll("Crusade Tracker could not read its saved campaign. Open the tracker to load a backup.", { 1, 0.5, 0.45 })
@@ -108,7 +111,7 @@ end
 function onChat(message, player)
     if not awake then return end
     if tostring(message):lower():match("^%s*!crusade%s*$") then
-        App.toggle(player.color)
+        App.summon(player.color)
         return false
     end
 end

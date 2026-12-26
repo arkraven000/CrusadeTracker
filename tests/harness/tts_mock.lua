@@ -9,6 +9,54 @@ Semantics follow https://api.tabletopsimulator.com/ . Two rules matter most:
 ]]
 local Mock = { frame = 0, messages = {}, logs = {}, tabs = {}, vectorLines = {}, seated = {} }
 
+-- MoonSharp -----------------------------------------------------------------
+-- TTS runs MoonSharp. Fail here where it would raise an error or quietly match
+-- the wrong characters, so that plain Lua 5.1 notices too.
+local find, gsub = string.find, string.gsub
+if #"é" == 2 then
+    local remove = table.remove
+    table.remove = function(t, i)
+        if i ~= nil and (i < 1 or i > #t + 1 or #t == 0) then error("table.remove: position out of range (an error in TTS)", 2) end
+        if i == nil then return remove(t) end
+        return remove(t, i)
+    end
+    local EACH = "[%z\1-\127\194-\244][\128-\191]*" -- Utils.mapChars; TTS never takes that branch
+    for _, name in ipairs({ "gsub", "match", "gmatch", "find" }) do
+        local fn = string[name]
+        string[name] = function(s, pattern, a, b)
+            local plain = name == "find" and b
+            if not plain and pattern ~= EACH and find(pattern, "[\128-\255]") then error("non-ASCII pattern (matches the wrong characters in TTS): " .. pattern, 2) end
+            if a == nil then return fn(s, pattern) end
+            return fn(s, pattern, a, b)
+        end
+    end
+end
+
+--- Is it whole characters only? Half an emoji makes TTS's XML parser fail.
+local checked = {}
+function Mock.validText(s)
+    if checked[s] == nil then checked[s] = Mock.wholeCharacters(s) end
+    return checked[s]
+end
+function Mock.wholeCharacters(s)
+    if #"é" == 2 then 
+        for _, whole in ipairs({ "[\194-\223][\128-\191]", "[\224-\239][\128-\191][\128-\191]", "[\240-\244][\128-\191][\128-\191][\128-\191]" }) do s = gsub(s, whole, "") end
+        return find(s, "[\128-\255]") == nil
+    end
+    local i = 1
+    while i <= #s do
+        local unit = string.unicode(s, i)
+        if unit >= 0xDC00 and unit < 0xE000 then return false end
+        if unit >= 0xD800 and unit < 0xDC00 then
+            local low = i < #s and string.unicode(s, i + 1) or 0
+            if low < 0xDC00 or low >= 0xE000 then return false end
+            i = i + 1
+        end
+        i = i + 1
+    end
+    return true
+end
+
 -- JSON ----------------------------------------------------------------------
 local escapes = { ['"'] = '\\"', ['\\'] = '\\\\', ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t' }
 local function encodeString(s)
@@ -179,6 +227,13 @@ local uiApi = strict("UI", {
     setXmlTable = function(data)
         assert(type(data) == "table", "setXmlTable: expected a table")
         assert(data.tag == nil, "setXmlTable: expected an ARRAY of elements")
+        local function check(nodes)
+            for _, n in ipairs(nodes) do
+                for k, v in pairs(n.attributes or {}) do assert(Mock.validText(tostring(v)), "setXmlTable: broken character in " .. k) end
+                check(n.children or {})
+            end
+        end
+        check(data)
         Mock.setXmlCalls = Mock.setXmlCalls + 1
         local snapshot = copy(data)
         uiState.loading = true

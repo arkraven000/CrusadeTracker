@@ -9,6 +9,7 @@ engine's layout rules are handled in one place:
 ]]
 
 local Library = require("src/rules/Library")
+local Utils = require("src/core/Utils")
 
 local Kit = {}
 
@@ -27,35 +28,29 @@ local BUTTONS = {
     link    = { "#1D222C|#323A48|#262D38|#1D222C", "#E9E6DF" },
 }
 
+local SAFE = { ["&"] = "＆", ["<"] = "‹", [">"] = "›" }
+for i = 0, 31 do SAFE[string.char(i)] = " " end
+local TYPED = { ["＆"] = "&", ["‹"] = "<", ["›"] = ">", ["“"] = '"', ["”"] = '"' }
+
 --- Make user text safe for the XML parser and for TTS rich text
 -- @param s any Text
+-- @param breaks boolean Keep line breaks (multi-line inputs)
 -- @return string
-function Kit.safe(s)
-    s = tostring(s == nil and "" or s):gsub("&", "＆"):gsub("<", "‹"):gsub(">", "›")
-    s = s:gsub('^"', "“"):gsub('([%s%(])"', "%1“"):gsub('"', "”")
-    return (s:gsub("[%z\1-\31]", " "))
+function Kit.safe(s, breaks)
+    local before = nil
+    return Utils.mapChars(s == nil and "" or s, function(c)
+        local opens = before == nil or before == " " or before == "("
+        before = c
+        if c == '"' then return opens and "“" or "”" end
+        if breaks and c == "\n" then return c end
+        return SAFE[c]
+    end)
 end
 
 --- Turn the lookalikes from Kit.safe back into what was typed
-function Kit.restore(s)
-    return (tostring(s or ""):gsub("＆", "&"):gsub("‹", "<"):gsub("›", ">"):gsub("“", '"'):gsub("”", '"'))
-end
+function Kit.restore(s) return Utils.mapChars(s, TYPED) end
 
--- TTS runs MoonSharp, where strings may count characters instead of bytes.
-local CHARACTERS = #"é" == 1
-
---- Shorten text to a number of characters, without splitting a UTF-8 character
-function Kit.clip(s, max)
-    s = tostring(s or "")
-    local count, i = 0, 1
-    while i <= #s do
-        count = count + 1
-        if count > max then return s:sub(1, i - 1):gsub("%s+$", "") .. "…" end
-        local b = s:byte(i)
-        i = i + ((CHARACTERS or b < 0x80) and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4)
-    end
-    return s
-end
+Kit.clip = Utils.clip
 
 -- Size an element for its place in a row (w = fixed px, flex = share of the
 -- space left) and in a column (h = fixed px).
@@ -164,7 +159,7 @@ end
 function Kit.input(value, o)
     o = o or {}
     return { tag = "InputField", attributes = sized({
-        text = Kit.safe(value), placeholder = o.placeholder and Kit.safe(o.placeholder) or " ",
+        text = Kit.safe(value, o.multiline), placeholder = o.placeholder and Kit.safe(o.placeholder) or " ",
         fontSize = o.size or 15, colors = "#0B0D12|#141821|#141821|#0B0D1299", textColor = "#FFFFFF",
         caretColor = "#FFFFFF", characterLimit = o.limit or 60, alignment = o.multiline and "UpperLeft" or "MiddleLeft",
         lineType = o.multiline and "MultiLineNewLine" or "SingleLine",

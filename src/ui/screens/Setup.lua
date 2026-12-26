@@ -16,19 +16,23 @@ local STEPS = { "Campaign", "Players", "Teams", "Rules", "Review" }
 
 local function restoreList(ctx)
     local nodes, saved = {}, Vault.saved()
-    for _, s in ipairs(saved) do
+    local items, pager = ctx:page(saved, 5, "saved")
+    for _, s in ipairs(items) do
         nodes[#nodes + 1] = Kit.row({
             Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }),
-            Kit.text(s.title, { w = 170, color = Kit.COLOR.muted, size = 14 }),
+            Kit.text(Kit.clip(s.title, 40), { w = 170, color = Kit.COLOR.muted, size = 14 }),
             ctx:button("Load", function()
                 local loaded, reason = Vault.load(s.title)
                 if not loaded then return ctx:notify(reason) end
-                Store.set(loaded)
-                Campaign.log("campaign", "Campaign loaded from the notebook (" .. s.title .. ").")
-                App.resetViews()
+                ctx:afterBackup(Vault.keepUnreadable(), function()
+                    Store.set(loaded)
+                    Campaign.log("campaign", "Campaign loaded from the notebook (" .. s.title .. ").")
+                    App.resetViews()
+                end)
             end, { w = 90, style = "good", disabled = Store.loadError and not App.isOrganiser(ctx.color) or false }),
         }, { h = 42, pad = "12 8 4 4", color = Kit.COLOR.card })
     end
+    nodes[#nodes + 1] = pager
     if #saved == 0 then nodes[1] = Kit.text("No saved campaigns in this table's notebook.", { color = Kit.COLOR.muted }) end
     return nodes
 end
@@ -36,7 +40,7 @@ end
 App.register("welcome", {
     title = "Crusade Tracker", public = true, wide = true,
     build = function(ctx)
-        local nodes
+        local nodes = nil
         if Store.loadError then
             local organiser = App.isOrganiser(ctx.color)
             nodes = {
@@ -48,7 +52,9 @@ App.register("welcome", {
             for _, n in ipairs(restoreList(ctx)) do nodes[#nodes + 1] = n end
             nodes[#nodes + 1] = Kit.space({ h = 10 })
             nodes[#nodes + 1] = Kit.row({ ctx:button("Start over", function()
-                ctx:confirm("Throw away the unreadable campaign data and start again?", "Start over", function() Store.discardUnreadable() end)
+                ctx:confirm("Start again without the unreadable campaign? Its data goes to the notebook tab \"" .. Vault.UNREADABLE_TAB .. "\", in case someone can repair it.", "Start over", function()
+                    ctx:afterBackup(Vault.keepUnreadable(), Store.discardUnreadable)
+                end)
             end, { w = 180, style = "danger", disabled = not organiser }),
                 Kit.text(organiser and "" or "Only the host can start over.", { color = Kit.COLOR.muted }) }, { h = 38 })
             return nodes
@@ -89,7 +95,7 @@ steps[1] = function(ctx, form)
         Kit.row({ Kit.text("Description", { w = 150 }), ctx:input("description", { placeholder = "Optional", limit = 140 }) }, { h = 36 }),
         Kit.heading("Which Crusade are you playing?"),
     }
-    local chosen
+    local chosen = nil
     for i = 1, #options, 3 do
         local cells = {}
         for j = i, i + 2 do
@@ -97,6 +103,7 @@ steps[1] = function(ctx, form)
             if p then
                 if p.id == form.presetId then chosen = p end
                 cells[#cells + 1] = ctx:button(p.name, function()
+                    if p.id == form.presetId then return end -- keep the numbers already edited
                     form.presetId = p.id
                     form.rules = p.rules and Utils.deepCopy(p.rules) or Ruleset.create(p.id)
                     form.editor = {}
@@ -143,7 +150,7 @@ steps[2] = function(ctx, form)
                 for step = 1, #Library.COLORS do
                     local name, used = Library.COLORS[(at + step - 1) % #Library.COLORS + 1].name, false
                     for _, q in ipairs(form.players) do used = used or q.color == name end
-                    if not used then p.color, p.steamId = name, nil return end
+                    if not used then p.color = name return end
                 end
             end, { w = 96, colors = Library.colorHex(p.color) .. "|" .. Library.colorHex(p.color) .. "|" .. Library.colorHex(p.color) .. "|#444444", textColor = Kit.onColor(Library.colorHex(p.color)) }),
             ctx:input("name", { form = p, id = "player" .. i .. "name", placeholder = "Player name", limit = 30 }),
@@ -234,11 +241,17 @@ local function check(form)
             if form.rules.teams[i] == "" then return "Name every team, or remove it." end
         end
     end
+    if form.step == 4 and form.editor.entry then return "Save or cancel the entry you are editing first." end
     return nil
 end
 
 App.register("setup", {
     title = "New campaign", public = true, wide = true,
+    back = function(ctx)
+        if (ctx.form.step or 1) < 2 then return false end
+        ctx.form.step = ctx.form.step - 1
+        return true
+    end,
     build = function(ctx)
         local form = ctx.form
         if not form.step then start(form) end

@@ -60,7 +60,7 @@ function tabs.players(ctx)
     for _, p in ipairs(players) do
         nodes[#nodes + 1] = Kit.row({ Kit.seat(p, { w = 220, text = Kit.clip(p.name, 20) }), Kit.text(Kit.clip(p.faction ~= "" and p.faction or "No faction set", 36), { size = 14, color = C.muted }),
             ctx:button("Edit", function() ctx:go("playerForm", { playerId = p.id }) end, { w = 70, disabled = not ctx:canEdit(p.id) }),
-            ctx:button("Remove", function() ctx:confirm("Remove " .. p.name .. " and all their units from the campaign?", "Remove player", function() ctx:afterBackup(Vault.backup(), function() Campaign.removePlayer(p.id) end) end) end, { w = 84, disabled = not organise }) },
+            ctx:button("Remove", function() ctx:confirm("Remove " .. p.name .. " with their units, campaign points and hexes? Someone who may come back can simply stay listed.", "Remove player", function() ctx:afterBackup(Vault.backup(), function() Campaign.removePlayer(p.id) end) end) end, { w = 84, disabled = not organise }) },
             { h = 38, pad = "12 8 2 2", color = C.card })
     end
     if #players == 0 then nodes[#nodes + 1] = Kit.text("No players yet.", { color = C.muted }) end
@@ -78,8 +78,9 @@ function tabs.data(ctx)
         Kit.row({ Kit.heading("Load from the notebook"), ctx:button("Make import tab", function() Vault.prepareImportTab() ctx:notify("Paste an export into the tab \"" .. Vault.IMPORT_TAB .. "\".", true) end, { w = 160 }) }, { h = 34 }),
     }
     local saved = Vault.saved()
-    for _, s in ipairs(saved) do
-        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }), Kit.text(s.title, { w = 150, size = 14, color = C.muted }),
+    local items, pager = ctx:page(saved, 4, "saved")
+    for _, s in ipairs(items) do
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }), Kit.text(Kit.clip(s.title, 34), { w = 150, size = 14, color = C.muted }),
             ctx:button("Load", function() ctx:confirm("Replace the current campaign with \"" .. s.name .. "\" (" .. Kit.count(s.battles, "battle") .. ")?", "Load it", function()
                 -- Read it first: the backup may replace the very tab being loaded.
                 local loaded, reason = Vault.load(s.title)
@@ -91,6 +92,7 @@ function tabs.data(ctx)
                 end)
             end) end, { w = 80, disabled = not organise }) }, { h = 38, pad = "12 8 2 2", color = C.card })
     end
+    nodes[#nodes + 1] = pager
     if #saved == 0 then nodes[#nodes + 1] = Kit.text("Nothing saved there yet.", { color = C.muted }) end
     local issues = Validator.check()
     nodes[#nodes + 1] = Kit.heading("Campaign check")
@@ -165,21 +167,27 @@ App.register("playerForm", {
             local cells = {}
             for j = i, i + 4 do
                 local col = Library.COLORS[j]
-                cells[#cells + 1] = ctx:button((f.color == col.name and "√ " or "") .. col.name, function() f.color, f.steamId = col.name, nil end,
+                cells[#cells + 1] = ctx:button((f.color == col.name and "√ " or "") .. col.name, function() f.color = col.name end,
                     { colors = col.hex .. "|" .. col.hex .. "|" .. col.hex .. "|#2A2F3A", textColor = Kit.onColor(col.hex), bold = f.color == col.name, disabled = used[col.name] })
             end
             nodes[#nodes + 1] = Kit.row(cells, { h = 38 })
         end
+        -- A new colour is only a new chair. Handing the force to another person is a separate choice.
+        local seat = f.color and Player[f.color]
+        local sitting = seat and seat.seated and seat.steam_id ~= f.steamId and not Campaign.playerForAccount(seat.steam_id, p) and seat or nil
+        if p then
+            nodes[#nodes + 1] = Kit.row({ Kit.text(f.steamId and "Belongs to one Steam account, whatever seat it takes." or "Belongs to whoever sits in this colour.", { size = 14, color = C.muted }),
+                sitting and ctx:button("Give to " .. Kit.clip(sitting.steam_name or f.color, 16), function() f.steamId = sitting.steam_id end, { w = 210 }) or Kit.space({ w = 1 }),
+                f.steamId and ctx:button("Unlink", function() f.steamId = nil end, { w = 90 }) or Kit.space({ w = 1 }) }, { h = 34 })
+        end
         nodes[#nodes + 1] = Kit.row({ Kit.space(), ctx:button(p and "Save" or "Add player", function()
             local data = { name = f.name or "", color = f.color, faction = f.faction or "", forceName = f.forceName or "", detachment = f.detachment or "" }
             if not data.color then return ctx:notify("Pick a seat colour.") end
-            local seat = Player[data.color]
-            data.steamId = f.steamId or (seat.seated and seat.steam_id) or nil
+            if p then data.steamId = f.steamId or false else data.steamId = sitting and sitting.steam_id or nil end
             if p then
                 data.supplyLimit = math.max(0, Utils.toInt(f.supplyLimit, p.supplyLimit))
                 local ok, reason = Campaign.updatePlayer(p.id, data)
                 if not ok then return ctx:notify(reason) end
-                if data.steamId == nil then p.steamId = nil end
             else
                 local added, reason = Campaign.addPlayer(data)
                 if not added then return ctx:notify(reason) end

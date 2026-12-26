@@ -18,7 +18,8 @@ local RESULT = {
 }
 
 local function roundText(c)
-    if c.finished then return "Finished: " .. Kit.clip(c.finished, 30) end
+    -- Points can still be corrected after the end, so say who leads now.
+    if c.finished then return "Finished: " .. Kit.clip(Stats.leader(), 30) end
     return "Round " .. c.currentPhase .. (c.ruleset.phases > 0 and " of " .. c.ruleset.phases or "")
 end
 
@@ -26,9 +27,12 @@ end
 local function unfinished(c)
     local open = {}
     if Map.enabled() then
-        local games, still = 0, 0
+        local games, still, absent = 0, 0, 0
         for _, m in ipairs(Map.matchups()) do if not m.played then games = games + 1 end end
-        for _, p in pairs(c.players) do if p.mapHex and not Map.hasMoved(p) then still = still + 1 end end
+        for _, p in pairs(c.players) do
+            if not p.mapHex or not Map.playable(p.mapHex) then absent = absent + 1 elseif not Map.hasMoved(p) then still = still + 1 end
+        end
+        if absent > 0 then open[#open + 1] = Kit.count(absent, "army", "armies") .. " not on the map" end
         if games > 0 then open[#open + 1] = Kit.count(games, "matchup") .. " not played" end
         if still > 0 then open[#open + 1] = Kit.count(still, "army", "armies") .. " not moved" end
     end
@@ -54,23 +58,27 @@ App.register("dashboard", {
                         ctx:confirm("Start round " .. (c.currentPhase + 1) .. "?" .. unfinished(c), "Start round", function() Campaign.setPhase(c.currentPhase + 1) end)
                     end
                 end, { w = 140, disabled = not ctx:canOrganise() or #c.battles == 0 and last }),
-                ctx:button("Record battle", function() ctx:go("battle") end, { w = 140, style = "primary", bold = true }),
+                ctx:button("Record battle", function() ctx:go("battle") end, { w = 140, style = "primary", bold = true, disabled = c.finished ~= nil }),
             }, { h = 36 }),
         }
 
         local teams = Stats.teamStandings()
         if #teams > 0 then
-            local cells = {}
+            local cells, across = {}, #teams > 4 and 3 or #teams
             for _, t in ipairs(teams) do
                 local members = {}
-                for _, p in ipairs(t.members) do members[#members + 1] = p.name end
+                for _, p in ipairs(t.members) do members[#members + 1] = Kit.clip(p.name, math.max(6, math.floor(84 / across / #t.members) - 2)) end
                 cells[#cells + 1] = Kit.card({
                     Kit.text(Kit.clip(t.team.name, 20), { bold = true, h = 20 }),
                     Kit.text(Kit.count(t.points, "point"), { size = 20, bold = true, color = Kit.COLOR.gold, h = 26 }),
-                    Kit.text(#members > 0 and Kit.clip(table.concat(members, ", "), math.floor(100 / #teams)) or "No players", { size = 13, color = Kit.COLOR.muted, h = 18 }),
+                    Kit.text(#members > 0 and Kit.clip(table.concat(members, ", "), math.floor(90 / across)) or "No players", { size = 13, color = Kit.COLOR.muted, h = 18 }),
                 }, { spacing = 2 })
             end
-            nodes[#nodes + 1] = Kit.row(cells, { h = 86, spacing = 8 })
+            for i = 1, #cells, across do
+                local row = {}
+                for j = i, i + across - 1 do row[#row + 1] = cells[j] or Kit.space() end
+                nodes[#nodes + 1] = Kit.row(row, { h = 86, spacing = 8 })
+            end
         end
 
         local rows = Stats.standings()
@@ -79,22 +87,22 @@ App.register("dashboard", {
             nodes[#nodes + 1] = Kit.row({ Kit.text("No players yet."), ctx:button("Add players", function() ctx:go("settings") end, { w = 140 }) }, { h = 44, pad = "12 8 5 5", color = Kit.COLOR.card })
         else
             local map = c.ruleset.map.enabled
-            local columns = { { "Player" }, { "Points", 60, "Center" }, { "W-D-L", 74, "Center" }, { "Units", 50, "Center" }, { "XP", 50, "Center" }, { "CP", 50, "Center" }, { "Kills", 50, "Center" }, { "RP", 40, "Center" } }
+            local columns = { { "Player" }, { "Points", 60, "Center" }, { "W-D-L", 74, "Center" }, { "Units", 50, "Center" }, { "XP", 50, "Center" }, { "Crusade", 56, "Center" }, { "Kills", 50, "Center" }, { "RP", 40, "Center" } }
             if map then table.insert(columns, 3, { "Hexes", 54, "Center" }) end
             local head = Kit.header(columns)
             head.attributes.padding = "10 10 0 0"
             nodes[#nodes + 1] = head
-            local items, pager = ctx:page(rows, 6, "standings")
+            local items, pager = ctx:page(rows, #teams > 4 and 4 or 6, "standings")
             for _, r in ipairs(items) do
                 local p, muted = r.player, Kit.COLOR.muted
                 local cells = {
                     Kit.column({ Kit.space(), Kit.swatch(Library.colorHex(p.color), { h = 14 }), Kit.space() }, { w = 14, spacing = 0 }),
-                    ctx:button(Kit.clip(p.name .. (p.faction ~= "" and " · " .. p.faction or ""), 38), function() ctx.view.playerId = p.id ctx:go("forces") end, { style = "link", align = "Left", bold = true }),
+                    ctx:button(Kit.clip(p.name .. (p.faction ~= "" and " · " .. p.faction or ""), 24), function() ctx.view.playerId = p.id ctx:go("forces") end, { style = "link", align = "Left", bold = true }),
                     Kit.text(r.points, { w = 60, align = "Center", bold = true, color = Kit.COLOR.gold }),
                     Kit.text(r.wins .. "-" .. r.draws .. "-" .. r.losses, { w = 74, align = "Center" }),
                     Kit.text(r.units, { w = 50, align = "Center" }),
                     Kit.text(r.xp, { w = 50, align = "Center" }),
-                    Kit.text(r.crusadePoints, { w = 50, align = "Center" }),
+                    Kit.text(r.crusadePoints, { w = 56, align = "Center" }),
                     Kit.text(r.kills, { w = 50, align = "Center" }),
                     Kit.text(p.requisitionPoints, { w = 40, align = "Center", color = muted }),
                 }
@@ -104,21 +112,22 @@ App.register("dashboard", {
             nodes[#nodes + 1] = pager
         end
 
-        local waiting = Campaign.unitsAwaitingHonours()
+        local waiting = ctx:waiting()
         if #waiting > 0 then
             local cells = {}
             for i = 1, math.min(3, #waiting) do
                 local u = waiting[i]
                 cells[i] = ctx:button(Kit.clip(c.players[u.ownerId].name, 9) .. ": " .. Kit.clip(u.name, 15), function() ctx:go("unit", { unitId = u.id }) end, { style = "active", size = 14 })
             end
-            nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.count(#waiting, "unit") .. " ranked up", { w = 150, bold = true, color = Kit.COLOR.gold }), unpack(cells) }, { h = 34 })
+            cells[#cells + 1] = ctx:button("All", function() ctx:go("honours") end, { w = 60 })
+            nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.count(#waiting, "honour") .. " to pick", { w = 150, bold = true, color = Kit.COLOR.gold }), unpack(cells) }, { h = 34 })
         end
 
         nodes[#nodes + 1] = Kit.heading("Latest battles")
         if #c.battles == 0 then nodes[#nodes + 1] = Kit.text("None recorded yet.", { color = Kit.COLOR.muted }) end
-        for i = #c.battles, math.max(1, #c.battles - (#teams > 0 and 2 or 4)), -1 do
+        for i = #c.battles, math.max(1, #c.battles - (#teams > 4 and 1 or #teams > 0 and 2 or 4)), -1 do
             local b = c.battles[i]
-            nodes[#nodes + 1] = ctx:button(Kit.clip(Battle.headline(b), 86), function() ctx:go("battleDetail", { battleId = b.id }) end, { style = "link", align = "Left", h = 30 })
+            nodes[#nodes + 1] = ctx:button(Battle.headline(b, 84), function() ctx:go("battleDetail", { battleId = b.id }) end, { style = "link", align = "Left", h = 30 })
         end
         return nodes
     end,
@@ -136,12 +145,12 @@ local tabs = {}
 function tabs.players()
     local o, nodes = Stats.overview(), {}
     nodes[1] = Kit.row({ tile("Battles", o.battles), tile("Units", o.units), tile("Lost units", o.fallen), tile("Total XP", o.xp), tile("Kills", o.kills), tile("Honours", o.honours), tile("Average VP", o.averageVP) }, { h = 66 })
-    nodes[2] = Kit.header({ { "Player" }, { "Battles", 66, "Center" }, { "Win rate", 72, "Center" }, { "XP", 56, "Center" }, { "Kills", 56, "Center" }, { "CP", 56, "Center" }, { "Honours", 70, "Center" }, { "Scars", 56, "Center" } })
+    nodes[2] = Kit.header({ { "Player" }, { "Battles", 66, "Center" }, { "Win rate", 72, "Center" }, { "XP", 56, "Center" }, { "Kills", 56, "Center" }, { "Crusade", 60, "Center" }, { "Honours", 70, "Center" }, { "Scars", 56, "Center" } })
     nodes[2].attributes.padding = "10 10 0 0"
     for _, r in ipairs(Stats.standings()) do
         local function cell(v, w) return Kit.text(v, { w = w, align = "Center" }) end
         nodes[#nodes + 1] = Kit.row({ Kit.seat(r.player, { text = Kit.clip(r.player.name, 24) }), cell(r.battles, 66), cell(r.battles > 0 and math.floor(100 * r.wins / r.battles + 0.5) .. "%" or "-", 72),
-            cell(r.xp, 56), cell(r.kills, 56), cell(r.crusadePoints, 56), cell(r.honours, 70), cell(r.scars, 56) }, { h = 34, pad = "10 10 2 2", color = Kit.COLOR.card })
+            cell(r.xp, 56), cell(r.kills, 56), cell(r.crusadePoints, 60), cell(r.honours, 70), cell(r.scars, 56) }, { h = 34, pad = "10 10 2 2", color = Kit.COLOR.card })
     end
     return nodes
 end
@@ -168,7 +177,7 @@ function tabs.time(ctx)
         end
         if #cells == 0 then cells[1] = Kit.text("No battles yet.", { color = Kit.COLOR.muted }) else cells[#cells + 1] = Kit.space() end
         nodes[#nodes + 1] = Kit.row({
-            Kit.column({ Kit.seat(p, { text = Kit.clip(p.name, 14) }), Kit.text(p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L", { size = 13, color = Kit.COLOR.muted, h = 18 }), Kit.space() }, { w = 150, spacing = 2 }),
+            Kit.column({ Kit.seat(p, { text = Kit.clip(p.name, 12) }), Kit.text(p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L", { size = 13, color = Kit.COLOR.muted, h = 18 }), Kit.space() }, { w = 150, spacing = 2 }),
             Kit.row(cells, { h = 98, spacing = 4 }),
         }, { h = 114, pad = "12 8 8 8", color = Kit.COLOR.card })
     end
@@ -253,4 +262,3 @@ App.register("log", {
     end,
 })
 
-return { RESULT = RESULT, roundText = roundText, rankName = Progression.rankName }

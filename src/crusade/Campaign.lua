@@ -137,12 +137,24 @@ end
 -- @param steamId string|nil Steam id
 -- @return table|nil Player
 function Campaign.playerForSeat(color, steamId)
-    local byColor
+    local byColor, byAccount = nil
     for _, p in ipairs(Campaign.players()) do
-        if steamId and p.steamId == steamId then return p end
+        if steamId and p.steamId == steamId then
+            if p.color == color then return p end -- in hotseat every seat has the same id
+            byAccount = byAccount or p
+        end
         if p.color == color and (p.steamId == nil or steamId == nil) then byColor = byColor or p end
     end
-    return byColor
+    return byAccount or byColor
+end
+
+--- Which player, other than `except`, a Steam account belongs to
+-- @return table|nil Player
+function Campaign.playerForAccount(steamId, except)
+    for _, p in ipairs(Campaign.players()) do
+        if p ~= except and p.steamId == steamId then return p end
+    end
+    return nil
 end
 
 -- Players and teams -------------------------------------------------------------
@@ -178,7 +190,7 @@ function Campaign.freeColor(players)
     return nil
 end
 
---- Update a player's descriptive fields
+--- Update a player's descriptive fields (steamId = false unlinks the account)
 -- @param playerId string Player id
 -- @param data table Fields to change
 -- @return boolean, string
@@ -191,7 +203,10 @@ function Campaign.updatePlayer(playerId, data)
         end
     end
     local p = c.players[playerId]
+    local other = data.steamId and data.steamId ~= p.steamId and Campaign.playerForAccount(data.steamId, p)
+    if other then return false, "That Steam account already plays as " .. other.name .. "." end
     for k, v in pairs(data) do p[k] = type(v) == "string" and Utils.trim(v) or v end
+    if p.steamId == false then p.steamId = nil end
     Store.touch()
     return true
 end
@@ -232,6 +247,17 @@ function Campaign.addTeam(name)
     return a
 end
 
+--- Rename a team
+-- @return boolean, string
+function Campaign.renameTeam(allianceId, name)
+    name = Utils.trim(name)
+    if name == "" then return false, "The team needs a name." end
+    local a = Store.campaign.alliances[allianceId]
+    if a.name ~= name then Campaign.log("campaign", a.name .. " is now called " .. name .. ".") end
+    a.name = name
+    return true
+end
+
 --- Remove a team; its players become unaligned
 -- @param allianceId string Team id
 function Campaign.removeTeam(allianceId)
@@ -254,17 +280,24 @@ end
 
 -- Requisition points and resources ------------------------------------------------
 
+--- How much of an RP gain or loss the player can take
+-- @return number
+function Campaign.rpRoom(playerId, amount)
+    local rules, before = Store.campaign.ruleset, Store.campaign.players[playerId].requisitionPoints
+    local cap = rules.maxRP > 0 and math.max(rules.maxRP, before) or nil
+    return Utils.clamp(before + amount, 0, cap) - before
+end
+
 --- Add or spend RP, respecting the cap
 -- @param playerId string Player id
 -- @param amount number Change
 -- @return number Change actually applied
 function Campaign.addRP(playerId, amount)
-    local c = Store.campaign
-    local p, before = c.players[playerId], c.players[playerId].requisitionPoints
-    local cap = c.ruleset.maxRP > 0 and math.max(c.ruleset.maxRP, before) or nil
-    p.requisitionPoints = Utils.clamp(before + amount, 0, cap)
+    local p = Store.campaign.players[playerId]
+    amount = Campaign.rpRoom(playerId, amount)
+    p.requisitionPoints = p.requisitionPoints + amount
     Store.touch()
-    return p.requisitionPoints - before
+    return amount
 end
 
 --- Change a custom resource (never below zero)
@@ -355,12 +388,13 @@ function Campaign.renameListEntry(listKey, old, entry)
     local function move(t) if old ~= new and t[old] ~= nil then t[new], t[old] = t[old], nil end end
     local function reword(list, category)
         for _, x in ipairs(list) do
-            if x.name == old and (category == nil or x.category == category) then x.name, x.description = new, entry.description end
+            if x.name == old and (category == nil or x.category == category) then x.name, x.description, x.tier = new, entry.description, entry.tier or x.tier end
         end
     end
     for _, p in pairs(c.players) do
         if listKey == "resources" then
             move(p.resources)
+            if p.resources[new] == nil then p.resources[new] = 0 end
             for _, u in ipairs(p.upgrades) do if u.currency == old then u.currency = new end end
         elseif listKey == "stances" and p.stance == old then
             p.stance = new
@@ -385,6 +419,30 @@ end
 
 -- Units ---------------------------------------------------------------------------
 
+-- Crusade cards need unique names within a force.
+local function nameTaken(playerId, name, except)
+    for _, u in ipairs(Campaign.roster(playerId)) do
+        if u.id ~= except and u.name:lower() == name:lower() then return true end
+    end
+    return false
+end
+
+-- "Terminators" becomes "Terminators 2".
+local function freeName(playerId, base, except)
+    local name, n = base, 1
+    while nameTaken(playerId, name, except) do
+        n = n + 1
+        name = base .. " " .. n
+    end
+    return name
+end
+
+--- Would units worth this many points take the force over its Supply Limit?
+-- @return number Points over (0 when it fits)
+function Campaign.overSupply(playerId, points)
+    return math.max(0, Campaign.supplyUsed(playerId) + points - Store.campaign.players[playerId].supplyLimit)
+end
+
 --- Add a unit to an Order of Battle
 -- @param playerId string Player id
 -- @param data table See DataModel.createUnit
@@ -393,18 +451,7 @@ function Campaign.addUnit(playerId, data)
     local c = Store.campaign
     data.name = Utils.trim(data.name)
     if data.name == "" then return nil, "The unit needs a name." end
-    -- Crusade cards need unique names: "Terminators" becomes "Terminators 2".
-    local base, n = data.name, 1
-    local function taken(name)
-        for _, u in ipairs(Campaign.roster(playerId)) do
-            if u.name == name then return true end
-        end
-        return false
-    end
-    while taken(data.name) do
-        n = n + 1
-        data.name = base .. " " .. n
-    end
+    data.name = freeName(playerId, data.name)
     local u = DataModel.createUnit(playerId, data)
     c.units[u.id] = u
     table.insert(c.players[playerId].orderOfBattle, u.id)
@@ -419,6 +466,9 @@ end
 function Campaign.updateUnit(unitId, data)
     local u, rules = Store.campaign.units[unitId], Store.campaign.ruleset
     if data.name ~= nil and Utils.trim(data.name) == "" then return false, "The unit needs a name." end
+    if data.name ~= nil and not u.isFallen and nameTaken(u.ownerId, Utils.trim(data.name), unitId) then
+        return false, "There is already a unit called " .. Utils.trim(data.name) .. " in this force."
+    end
     for k, v in pairs(data) do u[k] = type(v) == "string" and Utils.trim(v) or v end
     if u.isEpicHero then u.canGainXP = false end
     Progression.refreshRank(u, rules)
@@ -437,14 +487,28 @@ function Campaign.deleteUnit(unitId)
     Campaign.log("unit", u.name .. " was removed from " .. c.players[u.ownerId].name .. "'s force.")
 end
 
---- Permanently destroy a unit: off the roster, but its card is kept
+--- Take a unit off the roster but keep its card
 -- @param unitId string Unit id
-function Campaign.killUnit(unitId)
+-- @param retired boolean It left the force; otherwise it was permanently destroyed
+function Campaign.killUnit(unitId, retired)
     local c = Store.campaign
     local u = c.units[unitId]
-    u.isFallen = true
+    u.isFallen, u.isRetired = true, retired or nil
     Utils.removeValue(c.players[u.ownerId].orderOfBattle, unitId)
-    Campaign.log("unit", Campaign.unitLabel(u) .. " was permanently destroyed.")
+    Campaign.log("unit", Campaign.unitLabel(u) .. (retired and " retired." or " was permanently destroyed."))
+end
+
+--- Put a destroyed or retired unit back on the roster
+-- @param unitId string Unit id
+function Campaign.returnUnit(unitId)
+    local c = Store.campaign
+    local u = c.units[unitId]
+    if not u.isFallen then return end
+    u.name = freeName(u.ownerId, u.name)
+    u.isFallen, u.isRetired = false, nil
+    table.insert(c.players[u.ownerId].orderOfBattle, unitId)
+    Progression.refreshRank(u, c.ruleset)
+    Campaign.log("unit", Campaign.unitLabel(u) .. " is back on the roster.")
 end
 
 --- Is a relic already carried by any unit in the player's force?
@@ -452,7 +516,7 @@ end
 function Campaign.relicHolder(playerId, relicName)
     for _, u in ipairs(Campaign.roster(playerId)) do
         for _, h in ipairs(u.battleHonours) do
-            if h.category == "Crusade Relic" and h.name == relicName then return u end
+            if h.category == "Crusade Relic" and h.name:lower() == relicName:lower() then return u end
         end
     end
     return nil
@@ -476,7 +540,8 @@ function Campaign.addHonour(unitId, honour, bonus)
 end
 
 --- Remove an honour from a unit
--- @param refund boolean Give the rank-up choice back (it was picked by mistake)
+-- @param refund boolean Give the rank-up choice back (it was picked by mistake).
+-- Without it the honour is lost, as when its weapon is replaced.
 function Campaign.removeHonour(unitId, honourId, refund)
     local u = Store.campaign.units[unitId]
     local h = Progression.removeHonour(u, honourId)
@@ -514,6 +579,7 @@ function Campaign.adjustXP(unitId, amount)
 end
 
 --- Manual tally change. key is "unitsDestroyed", "battlesParticipated", "timesDestroyed" or a custom tally name
+-- @return string|nil Something the player should know
 function Campaign.adjustTally(unitId, key, amount, custom)
     local u = Store.campaign.units[unitId]
     local t = custom and u.combatTallies.custom or u.combatTallies
@@ -521,6 +587,10 @@ function Campaign.adjustTally(unitId, key, amount, custom)
     t[key] = math.max(0, before + amount)
     local label = ({ unitsDestroyed = "kills", battlesParticipated = "battles", timesDestroyed = "times destroyed" })[key]
     logChange("unit", "tally" .. unitId .. key, t[key] - before, Campaign.unitLabel(u) .. ": " .. (not custom and label or key))
+    local rules = Store.campaign.ruleset
+    if key == "unitsDestroyed" and not custom and u.canGainXP and math.floor(t[key] / rules.killsPerXP) ~= math.floor(before / rules.killsPerXP) then
+        return "That passes a kill milestone (every " .. rules.killsPerXP .. "). Corrections give no XP: use Adjust XP if it is owed."
+    end
 end
 
 --- Take a unit's Enhancement away, with its points
@@ -557,6 +627,7 @@ end
 -- @return boolean, string
 function Campaign.setRule(key, value)
     local c = Store.campaign
+    if key == "phases" and value > 0 and value < c.currentPhase then return false, "Round " .. c.currentPhase .. " has already begun." end
     local ok, reason = Ruleset.setField(c.ruleset, key, value)
     if ok then
         for _, u in pairs(c.units) do
@@ -625,6 +696,12 @@ function Campaign.setLocked(locked)
     if Store.campaign.settings.locked == locked then return end
     Store.campaign.settings.locked = locked
     Campaign.log("campaign", locked and "The campaign was locked." or "The campaign was unlocked.")
+end
+
+--- Draw the map on the table too, or stop
+function Campaign.setTableMap(on)
+    Store.campaign.settings.tableMap = on
+    Store.touch()
 end
 
 --- Close the campaign with its result, or reopen it (result = nil)

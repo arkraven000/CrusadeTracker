@@ -12,6 +12,7 @@ mod may touch UI.*. Elements belonging to the host table are preserved.
 local Kit = require("src/ui/Kit")
 local Store = require("src/core/Store")
 local Campaign = require("src/crusade/Campaign")
+local Battle = require("src/crusade/Battle")
 
 local App = { screens = {}, views = {}, clicks = {}, inputs = {}, prefix = "" }
 
@@ -38,6 +39,13 @@ function App.isOrganiser(color)
     return p ~= nil and (p.host or p.admin or p.promoted) and true or false
 end
 
+-- What this seat may do right now. Buttons and questions remember it, so one
+-- drawn before the host locked the campaign, or demoted the player, does nothing.
+local function rights(color)
+    local c = Store.campaign
+    return (c and c.settings.locked and "locked" or "open") .. (App.isOrganiser(color) and "+" or "")
+end
+
 -- Context handed to screens -------------------------------------------------------
 
 local Context = {}
@@ -54,6 +62,8 @@ function Context:button(label, fn, o)
 end
 
 --- Text input bound to form[key]
+-- o.parse(text) turns what was typed into the stored value; o.redraw updates the
+-- window once the player has finished typing.
 function Context:input(key, o)
     o = o or {}
     local form = o.form or self.form
@@ -61,15 +71,19 @@ function Context:input(key, o)
     -- A cleared form gets new ids, so a late event from the old field cannot refill it.
     local v = self.view
     if v.boundForm ~= v.form then v.boundForm, v.formSerial = v.form, (v.formSerial or 0) + 1 end
-    local id = "ctIn_" .. self.color .. "_" .. v.formSerial .. "_" .. (self.view.screen .. "_" .. (o.id or key)):gsub("[^%w]", "_")
+    local id = "ctIn_" .. self.color .. "_" .. v.formSerial .. "_" .. (self.view.screen .. "_" .. (o.id or key)):gsub("[^%w]", "_") -- ids and keys are ours, so ASCII
     local shown = node.attributes.text
     node.attributes.id = id
     node.attributes.onValueChanged = App.prefix .. "crusadeTrackerInput"
     node.attributes.onEndEdit = App.prefix .. "crusadeTrackerInput"
     App.inputs[id] = { color = self.color, fn = function(value)
         -- TTS also reports a field nobody edited; what it shows is not quite what was typed (Kit.safe).
-        if value == shown then return end
-        shown, form[key] = nil, Kit.restore(value)
+        -- It may also report line breaks as spaces.
+        if shown and (value == shown or Kit.safe(value) == Kit.safe(shown)) then return end
+        shown = nil
+        form[key] = Kit.restore(value)
+        if o.parse then form[key] = o.parse(form[key]) end
+        return o.redraw
     end }
     return node
 end
@@ -142,6 +156,18 @@ function Context:selectedPlayer()
     return own or Campaign.players()[1]
 end
 
+--- Units with a rank-up honour to pick, the viewer's own first
+function Context:waiting()
+    local seat, own, rest = Player[self.color], {}, {}
+    local me = Campaign.playerForSeat(self.color, seat and seat.steam_id or nil)
+    for _, u in ipairs(Campaign.unitsAwaitingHonours()) do
+        local list = me and u.ownerId == me.id and own or rest
+        list[#list + 1] = u
+    end
+    for _, u in ipairs(rest) do own[#own + 1] = u end
+    return own
+end
+
 --- Open a screen (clears the form)
 function Context:go(screen, params) App.show(self.color, screen, params) end
 
@@ -167,7 +193,54 @@ function Context:report(ok, message, success)
 end
 
 --- Ask before doing something that cannot be taken back
-function Context:confirm(question, label, fn) self.view.confirm = { text = question, label = label, fn = fn } end
+-- @param other table|nil A second way to go on: { label, fn }
+function Context:confirm(question, label, fn, other)
+    self.view.confirm = { text = question, label = label, fn = fn, other = other, rights = rights(self.color) }
+end
+
+-- The battle a player is entering is kept in the campaign, so it survives a
+-- reload. It belongs to the person: the next one in that seat does not see it.
+local function draftKey(color)
+    local seat = Player[color]
+    local id = seat and seat.steam_id
+    if not id or id == "" then return color end
+    local drafts, own = Store.campaign.drafts, id .. "@" .. color
+    if not drafts[own] then
+        for key, draft in pairs(drafts) do
+            local owner, from = key:match("^(.-)@(.+)$")
+            -- Follow a player who changed seats. In hotseat every seat has the same id.
+            local moved = owner == id and not (Player[from].seated and Player[from].steam_id == id)
+            if moved or key == color then
+                drafts[own], drafts[key] = draft, nil
+                break
+            end
+        end
+    end
+    return own
+end
+
+--- The battle this player is entering
+-- @return table|nil Draft
+function Context:draft() return Store.campaign.drafts[draftKey(self.color)] end
+
+--- Replace it (nil when done)
+function Context:setDraft(draft)
+    Store.campaign.drafts[draftKey(self.color)] = draft
+    Store.touch()
+end
+
+--- Start entering a battle, asking first if another one is half entered
+-- @param ids table Player ids
+-- @param hex string|nil Hex fought over
+function Context:startBattle(ids, hex)
+    local function begin()
+        self:setDraft(Battle.newDraft(ids, hex))
+        self:go("battle")
+    end
+    if not Battle.isStarted(self:draft()) then return begin() end
+    self:confirm("You are still entering another battle. Throw that one away?", "Start this one", begin,
+        { "Continue the other", function() self:go("battle") end })
+end
 
 --- May this seat change this player's force?
 function Context:canEdit(playerId)
@@ -222,6 +295,13 @@ function App.toggle(color)
     App.requestRender(color)
 end
 
+--- Chat command: like the tab, but if another script has wiped the screen it
+--- draws the tracker again instead of "closing" a window nobody can see.
+function App.summon(color)
+    if color ~= "Grey" and not UI.loading and not UI.getAttribute(ROOT, "id") then view(color).open = false end
+    App.toggle(color)
+end
+
 --- Run something only once a backup is safely in the notebook, or on the
 --- player's say-so when it could not be written.
 function Context:afterBackup(written, fn)
@@ -232,6 +312,7 @@ end
 --- Return every window to a valid screen after the campaign is swapped
 function App.resetViews()
     for _, v in pairs(App.views) do
+        v.rules = nil
         v.screen, v.params, v.form, v.stack, v.pages, v.confirm, v.playerId = "dashboard", {}, {}, {}, {}, nil, nil
     end
     App.requestRender()
@@ -256,7 +337,7 @@ end
 local function buildWindow(color, v)
     local ctx = setmetatable({ color = color, view = v, form = v.form, params = v.params, buttons = {}, sig = {} }, Context)
     local screen, name = currentScreen(v)
-    local ok, body
+    local ok, body = nil
     if locked(ctx, screen) then
         ok, body = true, { Kit.text("The campaign is locked, so you can only change your own force.", { h = 30 }) }
     else
@@ -272,7 +353,7 @@ local function buildWindow(color, v)
     local title = type(screen.title) == "function" and screen.title(ctx) or screen.title
 
     local header = Kit.row({
-        #v.stack > 0 and ctx:button("< Back", function() ctx:back() end, { w = 80, h = 32 }) or Kit.space({ w = 4 }),
+        #v.stack > 0 and ctx:button("< Back", function() if not (screen.back and screen.back(ctx)) then ctx:back() end end, { w = 80, h = 32 }) or Kit.space({ w = 4 }),
         Kit.text(title, { size = 21, bold = true, color = Kit.COLOR.gold }),
         ctx:button("Move", function()
             v.dock = ({ MiddleCenter = "MiddleRight", MiddleRight = "MiddleLeft", MiddleLeft = "MiddleCenter" })[v.dock]
@@ -295,11 +376,14 @@ local function buildWindow(color, v)
         end
         columns[1] = Kit.column(links, { w = 150, spacing = 2, pad = "8 8 10 10", color = Kit.COLOR.nav })
     end
+    if v.confirm and v.confirm.rights ~= rights(color) then v.confirm = nil end
     if v.confirm then
         local ask = v.confirm
+        local other = ask.other
         body = { Kit.space({ h = 160 }), Kit.card({
             Kit.text(ask.text, { size = 17, h = 100, align = "Center" }),
             Kit.row({ Kit.space(), ctx:button("Cancel", function() v.confirm = nil end, { w = 150 }),
+                other and ctx:button(other[1], function() v.confirm = nil other[2]() end, { w = 200, bold = true }) or Kit.space({ w = 1 }),
                 ctx:button(ask.label, function() v.confirm = nil ask.fn() end, { w = 200, style = "danger", bold = true }), Kit.space() }, { h = 38 }),
         }, { h = 180 }) }
     end
@@ -314,13 +398,21 @@ local function buildWindow(color, v)
     -- Keep button ids while the window's content is unchanged, so another
     -- player's action does not invalidate a click already on its way. Change them
     -- when it does change, so a late click can never hit a different button.
+    -- Rows can have the same buttons, so what the rows say counts too. Figures do
+    -- not: they change with every click on a counter, and quick clicks must all count.
+    local function say(node)
+        local text = node.tag == "Text" and node.attributes.text
+        if text and not text:match("^[%d%+%-]") then ctx.sig[#ctx.sig + 1] = text end
+        for _, child in ipairs(node.children or {}) do say(child) end
+    end
+    for _, node in ipairs(columns) do say(node) end
     local signature = name .. table.concat(ctx.sig, "|")
     if signature ~= v.signature then v.serial, v.signature = v.serial + 1, signature end
     for i, b in ipairs(ctx.buttons) do
         local id = "ctBtn_" .. color .. "_" .. v.serial .. "_" .. i
         b.node.attributes.id = id
         b.node.attributes.onClick = App.prefix .. "crusadeTrackerClick"
-        App.clicks[id] = { color = color, fn = b.fn, again = b.again }
+        App.clicks[id] = { color = color, fn = b.fn, again = b.again, rights = rights(color) }
     end
     return { tag = "VerticalLayout", children = parts, attributes = {
         id = "ctWindow_" .. color, visibility = color, width = WIDTH, height = HEIGHT, rectAlignment = v.dock,
@@ -351,7 +443,7 @@ end
 
 -- Everything on screen that is not ours, so other mods keep their UI. While TTS
 -- is still applying an update it reports the old UI, so use the last good copy.
-local lastHost
+local lastHost = nil
 local function hostTree()
     if UI.loading and lastHost then return lastHost end
     local tree = {}
@@ -413,6 +505,11 @@ function App.onClick(player, id)
     if not action or action.color ~= player.color then return end
     local v = view(player.color)
     v.notice = nil
+    if action.rights ~= rights(player.color) then
+        v.notice = { text = "What you may change has just changed. Try again.", good = false }
+        App.requestRender(player.color)
+        return
+    end
     if not action.again then
         for other, a in pairs(App.clicks) do
             if a.color == player.color then App.clicks[other] = nil end
@@ -433,8 +530,13 @@ function App.onInput(player, value, id)
     local input = App.inputs[id]
     if input and input.color == player.color then
         typing[player.color] = Time.time
-        input.fn(value)
+        local redraw = input.fn(value)
         Store.touch() -- battle drafts live in the campaign
+        if redraw then
+            -- Not at once: a redraw takes the keyboard away. Not at all if they typed on.
+            local at = typing[player.color]
+            Wait.time(function() if typing[player.color] == at and App.inputs[id] == input then App.requestRender(player.color) end end, 1.2)
+        end
     end
 end
 

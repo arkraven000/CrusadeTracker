@@ -15,6 +15,7 @@ local Ruleset = require("src/rules/Ruleset")
 local Store = {
     campaign = nil,
     loadError = nil,   -- set when saved data could not be read
+    onFailure = nil,   -- called once when the campaign cannot be encoded
 }
 
 local cached = ""      -- last good encoded state
@@ -50,7 +51,11 @@ function Store.serialize()
         cached = EMPTY
     else
         local text = Store.encode(Store.campaign)
-        if not text then return cached end
+        if not text then
+            log("Crusade Tracker: the campaign could not be encoded; the last good save is kept.")
+            if Store.onFailure then Store.onFailure() Store.onFailure = nil end
+            return cached
+        end
         cached = text
     end
     dirty = false
@@ -93,6 +98,9 @@ function Store.load(text)
     Store.campaign = campaign
     return true
 end
+
+--- The saved text exactly as it was loaded or last written
+function Store.raw() return cached end
 
 --- Give up on unreadable data so a new campaign can be started
 function Store.discardUnreadable()

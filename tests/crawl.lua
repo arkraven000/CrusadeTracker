@@ -20,7 +20,7 @@ end
 -- Reloading modules for each press is slow and tests nothing new: boot once and swap the campaign.
 local Store, App, Validator = require("src/core/Store"), require("src/ui/App"), require("src/crusade/Validator")
 
-local function strip(text) return (text:gsub("^√ ", "")) end
+local function strip(text) return text:sub(1, #"√ ") == "√ " and text:sub(#"√ " + 1) or text end
 local function replay(path)
     Mock.tabs = Mock.copy(sharedTabs)
     Mock.logs = {}

@@ -55,19 +55,25 @@ function Progression.nextRankAt(unit, rules)
     return rules["rank" .. (unit.rank + 1)]
 end
 
+--- How much of an XP gain or loss the unit can take
+-- @return number
+function Progression.xpRoom(unit, amount, rules)
+    if not unit.canGainXP then return 0 end
+    local before, cap = unit.experiencePoints, nil
+    if rules.xpCap > 0 and not Progression.isElite(unit) then cap = math.max(rules.xpCap, before) end
+    return Utils.clamp(before + amount, 0, cap) - before
+end
+
 --- Add XP, respecting caps, and queue one honour per rank gained
 -- @param unit table Unit
 -- @param amount number XP to add (may be negative for corrections)
 -- @param rules table Ruleset
 -- @return number, number XP actually applied, ranks gained
 function Progression.addXP(unit, amount, rules)
-    if not unit.canGainXP or amount == 0 then return 0, 0 end
-    local before = unit.experiencePoints
-    local cap = nil
-    if rules.xpCap > 0 and not Progression.isElite(unit) then cap = math.max(rules.xpCap, before) end
-    unit.experiencePoints = Utils.clamp(before + amount, 0, cap)
-    local gained = Progression.refreshRank(unit, rules)
-    return unit.experiencePoints - before, gained
+    amount = Progression.xpRoom(unit, amount, rules)
+    if amount == 0 then return 0, 0 end
+    unit.experiencePoints = unit.experiencePoints + amount
+    return amount, Progression.refreshRank(unit, rules)
 end
 
 --- Recalculate rank from XP; each new rank earns a Battle Honour
@@ -134,7 +140,7 @@ function Progression.addHonour(unit, honour, rules, bonus)
             if h.category == honour.category and tostring(h.weapon):lower() == tostring(honour.weapon):lower() then
                 return false, honour.weapon .. " has already been modified."
             end
-        elseif h.name == honour.name then
+        elseif h.name:lower() == honour.name:lower() then
             return false, unit.name .. " already has " .. honour.name .. "."
         end
     end
@@ -219,10 +225,10 @@ function Progression.canBeMarked(unit, rules)
     return unit.canGainXP and not anyScar(unit, rules, "blocksMarked")
 end
 
---- Can Renowned Heroes be used on the unit?
+--- Can the unit have an Enhancement? Units that are not CHARACTERs can, since
+--- 11th Edition has Enhancements tagged "Upgrade" for them.
 -- @return boolean, string
 function Progression.canTakeEnhancement(unit, rules)
-    if not unit.isCharacter then return false, "Only CHARACTER units can take an Enhancement." end
     if unit.isEpicHero then return false, "Epic Heroes cannot take Enhancements." end
     if unit.enhancement then return false, unit.name .. " already has an Enhancement." end
     if anyScar(unit, rules, "blocksEnhancement") then return false, "Its Battle Scars prevent an Enhancement." end

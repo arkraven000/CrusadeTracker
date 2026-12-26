@@ -1,7 +1,9 @@
 --[[
 CRUSADE CAMPAIGN TRACKER - Rulesets
 A ruleset is plain data copied INTO each campaign when it is created, so house
-rules travel with the campaign and exports. Every number is editable in game.
+rules travel with the campaign and exports. Every number in FIELDS and every
+list in LISTS is editable in game. What an honour or scar is worth in Crusade
+Points, the relic tiers and the shape of the rank ladder are fixed in code.
 
 Baseline numbers follow the 11th Edition Crusade rules page (which carries the
 10th Edition Crusade rules forward unchanged):
@@ -42,6 +44,16 @@ Ruleset.FIELDS = {
     { group = "Casualties", key = "maxScars", label = "Max battle scars", value = 3, min = 0, max = 20, step = 1 },
     { group = "Casualties", key = "outOfActionPass", label = "Out of Action passes on (D6)", value = 2, min = 1, max = 6, step = 1 },
 
+    { group = "Requisitions", key = "rpSupply", label = "Increase Supply Limit", value = 1, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpHeroes", label = "Renowned Heroes, +1 per Enhancement", value = 1, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpHeroesMax", label = "Renowned Heroes: at most", value = 3, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpVeterans", label = "Legendary Veterans", value = 3, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpRearm", label = "Rearm and Resupply", value = 1, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpRepair", label = "Repair and Recuperate, +1 per honour", value = 1, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpRepairMax", label = "Repair and Recuperate: at most", value = 5, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpRecruits", label = "Fresh Recruits, +1 per 2 honours", value = 1, min = 0, max = 20, step = 1 },
+    { group = "Requisitions", key = "rpRecruitsMax", label = "Fresh Recruits: at most", value = 4, min = 0, max = 20, step = 1 },
+
     { group = "Campaign", key = "pointsWin", label = "Campaign points: win", value = 0, min = 0, max = 100, step = 1 },
     { group = "Campaign", key = "pointsDraw", label = "Campaign points: draw", value = 0, min = 0, max = 100, step = 1 },
     { group = "Campaign", key = "pointsLoss", label = "Campaign points: loss", value = 0, min = 0, max = 100, step = 1 },
@@ -52,18 +64,19 @@ Ruleset.FIELDS = {
     { group = "Campaign", key = "useSites", label = "Track strategic sites", value = 0, toggle = true },
 }
 
---- Lists a campaign can extend. `fields` drives the generic list editor.
+--- Lists a campaign can extend. `fields` drives the generic list editor; a field
+--- with `pick` is chosen from Ruleset.choices, not typed.
 Ruleset.LISTS = {
     { key = "resources", label = "Resources", singular = "resource",
       fields = { { key = "name", label = "Name" }, { key = "start", label = "Start", number = true },
                  { key = "perBattle", label = "Per battle", number = true }, { key = "perWin", label = "Extra per win", number = true } } },
-    { key = "upgrades", label = "Requisitions and upgrades", singular = "upgrade",
+    { key = "upgrades", label = "Upgrades", singular = "upgrade",
       fields = { { key = "name", label = "Name" }, { key = "cost", label = "Cost", number = true },
-                 { key = "currency", label = "Paid in (RP or a resource)" }, { key = "description", label = "Effect" } } },
+                 { key = "currency", label = "Paid in", pick = "currency" }, { key = "description", label = "Effect" } } },
     { key = "traits", label = "Battle traits", singular = "trait",
       fields = { { key = "name", label = "Name" }, { key = "description", label = "Effect" } } },
     { key = "relics", label = "Crusade relics", singular = "relic",
-      fields = { { key = "name", label = "Name" }, { key = "tier", label = "Tier (Artificer, Antiquity, Legendary)" }, { key = "description", label = "Effect" } } },
+      fields = { { key = "name", label = "Name" }, { key = "tier", label = "Tier", pick = "tier" }, { key = "description", label = "Effect" } } },
     { key = "scars", label = "Battle scars", singular = "scar",
       fields = { { key = "name", label = "Name" }, { key = "description", label = "Effect" } } },
     { key = "unitTallies", label = "Extra unit tallies", singular = "tally", fields = { { key = "name", label = "Name" } } },
@@ -149,6 +162,21 @@ function Ruleset.complete(rules)
     Utils.fillDefaults(rules, baseline())
     for _, f in ipairs(Ruleset.FIELDS) do
         if type(rules[f.key]) ~= "number" then rules[f.key] = f.value end
+        if not f.toggle then rules[f.key] = Utils.clamp(rules[f.key], f.min, f.max) end
+    end
+    -- Battles add these up, so text or gaps in a hand-edited file must not get through.
+    for _, l in ipairs(Ruleset.LISTS) do
+        for i = #rules[l.key], 1, -1 do
+            local entry = rules[l.key][i]
+            if type(entry) ~= "table" or entry.name == nil then
+                table.remove(rules[l.key], i)
+            else
+                for _, field in ipairs(l.fields) do
+                    if field.number then entry[field.key] = tonumber(entry[field.key]) or 0
+                    elseif entry[field.key] ~= nil then entry[field.key] = tostring(entry[field.key]) end
+                end
+            end
+        end
     end
     rules.name = rules.name or "Custom Crusade"
     rules.edition = rules.edition or "11th"
@@ -176,6 +204,32 @@ function Ruleset.setField(rules, key, value)
         end
     end
     return false, "Unknown rule."
+end
+
+--- What an upgrade is paid in: "RP" or the exact name of a resource
+-- @param rules table Ruleset
+-- @param text string|nil As typed or stored
+-- @return string|nil Nil when no such resource exists
+function Ruleset.currency(rules, text)
+    text = Utils.trim(text):lower()
+    if text == "" or text == "rp" then return "RP" end
+    for _, r in ipairs(rules.resources) do
+        if r.name:lower() == text then return r.name end
+    end
+    return nil
+end
+
+--- Values a `pick` field can take
+-- @return table Array of strings
+function Ruleset.choices(rules, pick)
+    local list = {}
+    if pick == "tier" then
+        for _, t in ipairs(Library.RELIC_TIERS) do list[#list + 1] = t.name end
+    else
+        list[1] = "RP"
+        for _, r in ipairs(rules.resources) do list[#list + 1] = r.name end
+    end
+    return list
 end
 
 local function combined(base, extra)

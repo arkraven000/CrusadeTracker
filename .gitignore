@@ -17,3 +17,6 @@ Thumbs.db
 
 # Test output
 screenshots/
+
+# Downloaded test tools
+.cache/

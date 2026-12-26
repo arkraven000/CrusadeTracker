@@ -8,7 +8,7 @@ src/
   import/       RosterImport (New Recruit JSON and plain text)
   persistence/  Vault (notebook tabs: backups, exports, pasted text, saved rules)
   ui/           Kit (element builders), App (windows, clicks, rendering), screens/
-tests/          run.lua, crawl.lua, screens.lua, screens.js, harness/
+tests/          run.lua (rules.lua, window.lua), crawl.lua, screens.lua, screens.js, harness/ (TTS imitation, MoonSharp host)
 ```
 
 Lower layers never call the UI. Screens read the campaign and change it through the services in `crusade/`.
@@ -22,9 +22,9 @@ campaign  id, schema, name, description, ruleset, currentPhase, settings {locked
   players[id]    name, color, steamId, faction, supplyLimit, requisitionPoints, results, campaignPoints,
                  resources{}, upgrades[], stance, mapHex, orderOfBattle[unit ids], allianceId
   units[id]      ownerId, name, pointsCost, modelCount, keywords, experiencePoints, rank, pendingHonours, honoursTaken,
-                 combatTallies{}, battleHonours[], battleScars[], enhancement (one object or nil), isFallen
+                 combatTallies{}, battleHonours[], battleScars[], enhancement (one object or nil), isFallen, isRetired
   alliances[id]  teams            hexes["col,row"]  name, active, controlledBy
-  battles[]      full records     log[]  last 400 events     sites[]     drafts[seat]     finished
+  battles[]      full records     log[]  last 400 events     sites[]     drafts["steam id@seat"]     finished
 ```
 
 - `onSave` returns `Store.serialize()`. TTS calls it about every 10 seconds, so the text is cached and
@@ -39,12 +39,14 @@ Totals that can be calculated are calculated: supply used, Crusade Points, stand
 
 Each campaign owns a copy of its ruleset. `Ruleset.FIELDS` and `Ruleset.LISTS` describe what can be edited, and
 the editor is generated from them. To add a rule number, add a `FIELDS` entry and read `rules.<key>` where it applies.
+What an honour is worth in Crusade Points and the relic tiers are fixed in `Library` and `Progression`.
 To add a preset, add a `PRESETS` entry; `set` holds only what differs from the baseline.
 
 ## Battles
 
 A battle is a draft until `Battle.commit`, which validates everything, works out all the rewards, and only then
-changes the campaign. `battle.undo` holds what the battle changed (not a snapshot), so `Battle.undoLast` can take back
+changes the campaign. The preview uses the same functions (`Battle.results`, `rewards`, `xpFor`, `outcome`, `captor`), so it
+promises exactly what is saved. `battle.undo` holds what the battle changed (not a snapshot), so `Battle.undoLast` can take back
 exactly that after other edits. The last ten battles keep it.
 
 ## UI
@@ -55,12 +57,15 @@ back and kept.
 
 - A screen is `App.register(name, { title, build = function(ctx) return { nodes } end })`. A build that errors shows
   a message instead of breaking the window.
-- `ctx:button(label, fn, options)` binds a closure. Ids contain a serial that changes when the window's content
-  changes, so a late click cannot hit a different button.
+- `ctx:button(label, fn, options)` binds a closure. Ids contain a serial that changes when the window's buttons or
+  texts change, so a late click cannot hit a different button. Texts that start with a figure do not count, so quick
+  clicks on a counter all do.
+- A button also remembers what its seat was allowed to do. If that has changed when it is pressed, nothing happens.
 - After a click the window ignores further clicks until it is redrawn, so nothing is bought or saved twice. Counters
   pass `again = true` to allow quick repeats.
 - Screens that change one force set `edits = true`; the App checks the lock again on every redraw.
 - `ctx:input(key)` stores text in `ctx.form[key]` and does not redraw, because a redraw drops keyboard focus.
+- The battle being entered belongs to a person: use `ctx:draft`, `ctx:setDraft` and `ctx:startBattle`.
 - Permissions: `ctx:canEdit(playerId)` and `ctx:canOrganise()`.
 - Build elements with `Kit` only. It encodes the layout rules that are easy to get wrong: `width` and `height`
   are ignored inside layout groups, `rgba()` channels run from 0 to 1, alignment has to be explicit, and

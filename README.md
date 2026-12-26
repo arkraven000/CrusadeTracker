@@ -4,7 +4,7 @@ Track a Warhammer 40,000 Crusade campaign inside Tabletop Simulator: rosters,
 experience, honours, scars, requisitions, battles, teams and a hex map. The
 campaign is saved with the table, so statistics build up from session to session.
 
-Version 2.0.0, for 11th Edition Crusade. Every rule number can be edited.
+Version 2.1.0, for 11th Edition Crusade, with editable rules.
 
 ![Dashboard](docs/images/dashboard.png)
 
@@ -34,11 +34,11 @@ Click the gold **CRUSADE** tab at the right edge of the screen, or type
 - **Eight starting points**: 11th Edition Crusade, a team campaign in the style of
   Play On Tabletop's Crusade show, a blank custom campaign, Tyrannic War, Pariah
   Nexus, Nachmund Gauntlet, Armageddon and 10th Edition.
-- **Custom rules**: change XP, ranks, RP, honours, scars, scoring and rounds; add your own
+- **Custom rules**: change XP, ranks, RP, requisition prices, honours, scars, scoring and rounds; add your own
   resources, upgrades, traits, relics, scars, tallies and stances; save the set for reuse.
 - **List import**: New Recruit JSON, or plain text from New Recruit or the Warhammer 40,000 app.
 - **Battle recording**: armies, victory points, kills, Marked for Greatness, Out of Action
-  tests and rewards in five steps, with undo.
+  tests and rewards in five steps, with undo and correct.
 - **Map**: territory, army moves, and the matchups they lead to.
 - **Statistics**: standings, progress battle by battle, top units, head to head, and each
   unit's battle history.
@@ -56,15 +56,17 @@ Change them under Rules. This project is not affiliated with Play On Tabletop.
 ## Development
 
 ```bash
-npm test          # headless tests, and a crawler that presses every button (needs lua5.1)
+npm test          # headless tests, also on the game's Lua interpreter, and a crawler that presses
+                  # every button (needs lua5.1 and mono)
 npm run screens   # lays out and photographs every screen (needs playwright)
 npm run build
 ```
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the code.
+[docs/REVIEW_LOG.md](docs/REVIEW_LOG.md) records what each review found and changed.
 [docs/TTS_SCRIPTING_REFERENCE.md](docs/TTS_SCRIPTING_REFERENCE.md) collects notes on the TTS API.
 
-The tests run against a strict imitation of the TTS API, not the game itself. Before a
+The tests use MoonSharp, the interpreter inside the game, but a strict imitation of the TTS API, not the game itself. Before a
 Workshop release, go through [the in-game checklist](docs/BUILD.md#check-in-the-game).
 
 ## License

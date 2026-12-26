@@ -25,8 +25,11 @@ Older save formats are upgraded when they load (`Store.migrate`).
 
 ## Tests
 
-- `npm test` runs `tests/run.lua` and `tests/crawl.lua` under Lua 5.1 with
-  `tests/harness/tts_mock.lua`, which raises an error for any API member TTS does not document.
+- `npm test` runs `tests/run.lua` on Lua 5.1 and on MoonSharp 2.0, the interpreter family the game uses, and
+  `tests/crawl.lua` on Lua 5.1. All use `tests/harness/tts_mock.lua`, which raises an error for any API member TTS
+  does not document. MoonSharp needs mono (`mono-runtime`, `mono-mcs`); its package is downloaded once, checked and
+  kept in `.cache/`. Without mono that part is skipped with a warning, and fails in CI.
+- Run `npm run build` first, so that the bundle is tested too.
 - `npm run screens [folder]` renders every screen with Unity's layout rules
   (`tests/harness/layout.js`), fails if text is cut or elements overflow, and saves pictures.
 
@@ -37,10 +40,15 @@ The imitation cannot prove these. Go through them in Tabletop Simulator before p
 1. Spawn the Saved Object on a busy table. The CRUSADE tab appears and the table's own UI still works.
 2. Create a campaign, record a battle, save the game, reload it. Everything is still there.
 3. Rewind time (Ctrl+Z) after a change. The tracker shows the earlier state.
-4. Two players open their windows at once. Each sees only their own, and typing is not interrupted.
+4. Two players open their windows at once. Each sees only their own. Another player's click may interrupt typing after
+   about a second and a half, but nothing typed is lost.
 5. Paste a full New Recruit export into the "Crusade Import" notebook tab and import it.
 6. Settings > Export campaign writes a complete "Crusade Export" tab. Load it on another table.
 7. Map > Draw on table shows the map at a sensible size and height, also after the block is moved or turned.
 8. Load another save, and spawn a second tracker block: the first keeps working and the second says why it does not.
 9. Settings > End campaign, save, reload: the ended campaign does not come back.
-10. Text is readable, and nothing overlaps at your usual resolution and UI scale.
+10. In the chat tab, `/execute print(pcall(table.remove, {}, 1))` prints `false` and an error, and
+    `/execute print((("90"):gsub("‹", "<")))` prints `<0`. That confirms the game's Lua behaves like the one tested here.
+11. Type a name with accents, Cyrillic or an emoji, and notes with line breaks. They come back unchanged after another player clicks.
+12. Put the block in a bag and take it out: the campaign is still there.
+13. Text is readable, and nothing overlaps at your usual resolution and UI scale.

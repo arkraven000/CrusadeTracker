@@ -18,6 +18,7 @@ Vault.ROSTER_TAB = "Crusade Rosters"
 Vault.RULES_TAB = "Crusade Rules"
 Vault.BACKUP_TABS = { "Crusade Backup 1", "Crusade Backup 2" }
 Vault.ARCHIVE_PREFIX = "Crusade Archive: "
+Vault.UNREADABLE_TAB = "Crusade Unreadable"
 
 local function findTab(title)
     for _, tab in ipairs(Notes.getNotebookTabs() or {}) do
@@ -41,7 +42,7 @@ function Vault.write(title, body)
     end)
     -- Read it back: a tab can fail to appear or be cut short without an error.
     local written = ok and Vault.read(title)
-    return written ~= nil and written ~= false and written:gsub("\r", "") == body:gsub("\r", "")
+    return written ~= nil and written ~= false and (written:gsub("\r", "")) == (body:gsub("\r", ""))
 end
 
 --- Read a notebook tab
@@ -49,6 +50,13 @@ end
 function Vault.read(title)
     local tab = findTab(title)
     return tab and tab.body or nil
+end
+
+--- Keep a copy of saved data that could not be read, before it is replaced
+-- @return boolean Success (also when there is nothing to keep)
+function Vault.keepUnreadable()
+    if not Store.loadError or Utils.trim(Store.raw()) == "" then return true end
+    return Vault.write(Vault.UNREADABLE_TAB, Store.raw())
 end
 
 --- Make sure the tab players paste into exists
@@ -126,6 +134,11 @@ end
 --- Save a ruleset for reuse in another campaign
 -- @return boolean, string
 function Vault.exportRules(rules)
+    rules = Utils.deepCopy(rules)
+    if Store.campaign and #Campaign.teams() > 0 then
+        rules.teams = {} -- they may have been renamed since the campaign began
+        for i, t in ipairs(Campaign.teams()) do rules.teams[i] = t.name end
+    end
     if not Vault.write(Vault.RULES_TAB, JSON.encode({ app = "CrusadeTracker", rules = rules })) then return false, "The rules could not be written to the notebook." end
     return true, "Rules saved to the notebook tab \"" .. Vault.RULES_TAB .. "\"."
 end
@@ -152,7 +165,7 @@ function Vault.writeRosters()
             "   Record " .. p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L")
         for _, u in ipairs(Campaign.roster(p.id)) do
             add("- " .. u.name .. ", " .. u.pointsCost .. " pts, " .. Progression.rankName(u) .. ", " .. u.experiencePoints .. " XP, " ..
-                Progression.crusadePoints(u) .. " CP, " .. u.combatTallies.unitsDestroyed .. " kills")
+                Progression.crusadePoints(u) .. " Crusade Points, " .. u.combatTallies.unitsDestroyed .. " kills")
             local extra = {}
             for _, h in ipairs(u.battleHonours) do extra[#extra + 1] = h.name end
             if u.enhancement then extra[#extra + 1] = u.enhancement.name end

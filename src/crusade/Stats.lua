@@ -74,7 +74,17 @@ end
 -- @return string e.g. "Team One wins", "Ana and Bo tie"
 function Stats.leader()
     local rows, names = Stats.teamStandings(), {}
-    if #rows == 0 then rows = Stats.standings() end
+    if #rows == 0 then
+        rows = Stats.standings()
+    else
+        -- Players without a team compete on their own.
+        for _, r in ipairs(Stats.standings()) do if not r.player.allianceId then rows[#rows + 1] = r end end
+        table.sort(rows, function(a, b)
+            if a.points ~= b.points then return a.points > b.points end
+            if a.wins ~= b.wins then return a.wins > b.wins end
+            return (a.team or a.player).id < (b.team or b.player).id
+        end)
+    end
     for _, r in ipairs(rows) do
         if r.points == rows[1].points and r.wins == rows[1].wins then names[#names + 1] = (r.team or r.player).name end
     end
@@ -132,7 +142,7 @@ function Stats.unitHistory(unitId)
         local b = Store.campaign.battles[i]
         for _, p in ipairs(b.participants) do
             if Utils.indexOf(p.units, unitId) then
-                rows[#rows + 1] = { battle = b, result = p.result, xp = b.xp[unitId] or 0, kills = b.kills[unitId] or 0,
+                rows[#rows + 1] = { battle = b, result = p.result, team = p.team, xp = b.xp[unitId] or 0, kills = b.kills[unitId] or 0,
                     destroyed = b.destroyed[unitId] or false, outcome = b.outOfAction[unitId] and b.outOfAction[unitId].outcome }
             end
         end
@@ -157,19 +167,19 @@ function Stats.timeline(playerId)
     return rows
 end
 
---- Wins/losses/draws between two players
+--- Wins/losses/draws between two players, leaving out battles they fought as allies
 -- @return number, number, number
 function Stats.headToHead(idA, idB)
     local w, l, d = 0, 0, 0
     for _, b in ipairs(Store.campaign.battles) do
-        local a, o
+        local a, o = nil
         for _, p in ipairs(b.participants) do
             if p.playerId == idA then a = p elseif p.playerId == idB then o = p end
         end
-        if a and o then
+        if a and o and not (a.team and a.team == o.team) then
             if a.result == "win" and o.result ~= "win" then w = w + 1
             elseif o.result == "win" and a.result ~= "win" then l = l + 1
-            elseif a.result == "draw" then d = d + 1 end
+            elseif a.result == "draw" and o.result == "draw" then d = d + 1 end
         end
     end
     return w, l, d

@@ -30,12 +30,11 @@ function Validator.check()
             if #u.battleScars > rules.maxScars then add(u.name .. " has too many Battle Scars.") end
             if u.rank ~= Progression.rankFor(u, rules) then add(u.name .. "'s rank does not match its XP.") end
             if not u.canGainXP and #u.battleHonours + #u.battleScars > 0 then add(u.name .. " should not have honours or scars.") end
-            if u.enhancement and not u.isCharacter then add(u.name .. " has an Enhancement but is not a CHARACTER.") end
             for _, h in ipairs(u.battleHonours) do
                 if h.category == "Crusade Relic" then
                     if not u.isCharacter then add(u.name .. " carries a relic but is not a CHARACTER.") end
-                    if relics[h.name] then add(h.name .. " appears twice in " .. p.name .. "'s force.") end
-                    relics[h.name] = true
+                    if relics[h.name:lower()] then add(h.name .. " appears twice in " .. p.name .. "'s force.") end
+                    relics[h.name:lower()] = true
                     local tier = Library.find(Library.RELIC_TIERS, h.tier)
                     if tier and u.rank < tier.rank then add(u.name .. " is below the rank for " .. h.name .. ".") end
                 end

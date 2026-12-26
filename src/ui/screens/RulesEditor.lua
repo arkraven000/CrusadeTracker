@@ -8,10 +8,11 @@ local Kit = require("src/ui/Kit")
 local Utils = require("src/core/Utils")
 local Library = require("src/rules/Library")
 local Ruleset = require("src/rules/Ruleset")
+local Map = require("src/crusade/Map")
 
 local RulesEditor = {}
 
-local GROUPS = { "Force", "Experience", "Ranks", "Casualties", "Campaign", "Lists" }
+local GROUPS = { "Force", "Experience", "Ranks", "Casualties", "Requisitions", "Campaign", "Lists" }
 
 local function fields(ctx, rules, group, setField, readOnly)
     local nodes = {}
@@ -23,7 +24,7 @@ local function fields(ctx, rules, group, setField, readOnly)
                 if not ok then ctx:notify(reason) end
             end
             if f.toggle then
-                control = ctx:choice({ { 1, "On" }, { 0, "Off" } }, value, function(v) if not readOnly then change(v) end end, { w = 190 })
+                control = ctx:choice({ { 1, "On" }, { 0, "Off" } }, value, function(v) change(v) end, { w = 190, disabled = readOnly })
             else
                 control = ctx:stepper(value, function(d) change(rules[f.key] + d) end,
                     { step = f.step, min = f.min, max = f.max, w = 190, disabled = readOnly })
@@ -35,7 +36,7 @@ local function fields(ctx, rules, group, setField, readOnly)
 end
 
 local function listEditor(ctx, rules, state, changed, readOnly)
-    local def
+    local def = nil
     for _, l in ipairs(Ruleset.LISTS) do
         if l.key == (state.list or "resources") then def = l end
     end
@@ -48,11 +49,21 @@ local function listEditor(ctx, rules, state, changed, readOnly)
     end
     nodes[1], nodes[2] = Kit.row(tabs[1], { h = 32, spacing = 4 }), Kit.row(tabs[2], { h = 32, spacing = 4 })
 
+    if readOnly then state.entry = nil end -- the campaign was locked meanwhile
     if state.entry then
         local rows = { Kit.heading((state.index and "Edit " or "New ") .. def.singular) }
         for _, f in ipairs(def.fields) do
-            rows[#rows + 1] = Kit.row({ Kit.text(f.label, { w = 260 }),
-                ctx:input(f.key, { form = state.entry, id = "rule_" .. def.key .. "_" .. f.key, number = f.number, limit = f.key == "description" and 200 or 60 }) }, { h = 34 })
+            local field = nil
+            if f.pick then
+                -- Chosen from a list: something typed might match nothing.
+                local options, at = Ruleset.choices(rules, f.pick), 1
+                for i, o in ipairs(options) do if o:lower() == Utils.trim(state.entry[f.key]):lower() then at = i end end
+                state.entry[f.key] = options[at]
+                field = Kit.row({ ctx:button("<", function() state.entry[f.key] = options[(at - 2) % #options + 1] end, { w = 36, disabled = #options < 2 }),
+                    Kit.text(options[at], { align = "Center", bold = true, w = 240 }), ctx:button(">", function() state.entry[f.key] = options[at % #options + 1] end, { w = 36, disabled = #options < 2 }), Kit.space() }, { h = 34 })
+            end
+            rows[#rows + 1] = Kit.row({ Kit.text(f.label, { w = 160 }),
+                field or ctx:input(f.key, { form = state.entry, id = "rule_" .. def.key .. "_" .. f.key, number = f.number, limit = f.key == "description" and 200 or 60 }) }, { h = 34 })
         end
         rows[#rows + 1] = Kit.row({ Kit.space(),
             ctx:button("Cancel", function() state.entry, state.index = nil, nil end, { w = 120 }),
@@ -65,9 +76,6 @@ local function listEditor(ctx, rules, state, changed, readOnly)
                 for i, e in ipairs(rules[def.key]) do
                     if i ~= state.index and e.name:lower() == entry.name:lower() then return ctx:notify("There is already a " .. def.singular .. " called " .. entry.name .. ".") end
                 end
-                if def.key == "relics" and not Library.find(Library.RELIC_TIERS, entry.tier) then
-                    return ctx:notify("The tier must be Artificer, Antiquity or Legendary.")
-                end
                 -- A copy of a core scar would lose the effects the tracker applies for it.
                 local core = ({ scars = Library.SCARS, traits = Library.TRAITS, relics = Library.RELICS })[def.key]
                 for _, e in ipairs(core or {}) do
@@ -76,7 +84,7 @@ local function listEditor(ctx, rules, state, changed, readOnly)
                 local before = state.index and rules[def.key][state.index]
                 if before then rules[def.key][state.index] = entry else table.insert(rules[def.key], entry) end
                 if before and def.key == "resources" then
-                    for _, u in ipairs(rules.upgrades) do if u.currency == before.name then u.currency = entry.name end end
+                    for _, u in ipairs(rules.upgrades) do if (u.currency or ""):lower() == before.name:lower() then u.currency = entry.name end end
                 end
                 changed(def.key, before and before.name, entry)
                 state.entry, state.index = nil, nil
@@ -102,7 +110,14 @@ local function listEditor(ctx, rules, state, changed, readOnly)
         nodes[#nodes + 1] = Kit.row({
             Kit.column({ Kit.text(entry.name, { bold = true, h = 20 }), Kit.text(Kit.clip(table.concat(detail, " · "), 78), { size = 13, h = 18, color = Kit.COLOR.muted }) }, { spacing = 2 }),
             ctx:button("Edit", function() state.entry, state.index = Utils.deepCopy(entry), index end, { w = 70, disabled = readOnly }),
-            ctx:button("Remove", function() if Utils.removeValue(rules[def.key], entry) then changed(def.key) end end, { w = 84, disabled = readOnly }),
+            ctx:button("Remove", function()
+                if def.key == "resources" then
+                    for _, u in ipairs(rules.upgrades) do
+                        if Ruleset.currency(rules, u.currency) == entry.name then return ctx:notify(u.name .. " is paid in " .. entry.name .. ". Change that upgrade first.") end
+                    end
+                end
+                ctx:confirm("Remove the " .. def.singular .. " " .. entry.name .. "?", "Remove", function() if Utils.removeValue(rules[def.key], entry) then changed(def.key) end end)
+            end, { w = 84, disabled = readOnly }),
         }, { h = 50, pad = "12 8 5 5", color = Kit.COLOR.card })
     end
     nodes[#nodes + 1] = pager
@@ -126,14 +141,14 @@ function RulesEditor.build(ctx, rules, state, o)
     if state.group == "Campaign" then
         local m = rules.map
         nodes[#nodes + 1] = Kit.row({ Kit.text("Campaign map"),
-            ctx:choice({ { true, "On" }, { false, "Off" } }, m.enabled, function(v) if not o.readOnly then m.enabled = v if o.changed then o.changed("map") end end end, { w = 190 }) },
+            ctx:choice({ { true, "On" }, { false, "Off" } }, m.enabled, function(v) Map.configure(rules, v, m.width, m.height) end, { w = 190, disabled = o.readOnly }) },
             { h = 38, pad = "12 8 2 2", color = Kit.COLOR.card })
         if m.enabled then
             nodes[#nodes + 1] = Kit.row({ Kit.text("Map size"),
                 Kit.text("Columns", { w = 70, align = "Right", color = Kit.COLOR.muted }),
-                ctx:stepper(m.width, function(d) m.width = Utils.clamp(m.width + d, 3, 10) end, { min = 3, max = 10, w = 130, disabled = o.readOnly }),
+                ctx:stepper(m.width, function(d) Map.configure(rules, true, rules.map.width + d, rules.map.height) end, { min = 3, max = 10, w = 130, disabled = o.readOnly }),
                 Kit.text("Rows", { w = 50, align = "Right", color = Kit.COLOR.muted }),
-                ctx:stepper(m.height, function(d) m.height = Utils.clamp(m.height + d, 3, 9) end, { min = 3, max = 9, w = 130, disabled = o.readOnly }),
+                ctx:stepper(m.height, function(d) Map.configure(rules, true, rules.map.width, rules.map.height + d) end, { min = 3, max = 9, w = 130, disabled = o.readOnly }),
             }, { h = 38, pad = "12 8 2 2", color = Kit.COLOR.card })
         end
     end

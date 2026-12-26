@@ -60,27 +60,27 @@ App.register("forces", {
                 ctx:button("Import list", function() Vault.prepareImportTab() ctx:go("import", { playerId = p.id }) end, { disabled = not edit }),
                 ctx:button("Requisitions", function() ctx:go("requisitions") end),
                 ctx:button("Edit force", function() ctx:go("playerForm", { playerId = p.id }) end, { disabled = not edit }),
-                ctx:button(ctx.view.showFallen and "Show active" or "Fallen (" .. #fallen .. ")", function() ctx.view.showFallen = not ctx.view.showFallen ctx.view.pages = {} end,
+                ctx:button(ctx.view.showFallen and "Show active" or "Left the force (" .. #fallen .. ")", function() ctx.view.showFallen = not ctx.view.showFallen ctx.view.pages = {} end,
                     { disabled = #fallen == 0 and not ctx.view.showFallen }),
             }, { h = 36 }),
         }
         local list = ctx.view.showFallen and fallen or roster
         if #list == 0 then
-            nodes[#nodes + 1] = Kit.card({ Kit.text(ctx.view.showFallen and "No units have been lost." or "No units yet. Add them one at a time, or import a list from New Recruit or the app.", { h = 30, color = C.muted }) })
+            nodes[#nodes + 1] = Kit.card({ Kit.text(ctx.view.showFallen and "No units have been lost or retired." or "No units yet. Add them one at a time, or import a list from New Recruit or the app.", { h = 30, color = C.muted }) })
             return nodes
         end
-        local head = Kit.header({ { "Unit" }, { "Pts", 50, "Center" }, { "Rank", 116, "Center" }, { "XP", 40, "Center" }, { "CP", 40, "Center" }, { "Kills", 44, "Center" }, { "Honours", 62, "Center" }, { "Scars", 46, "Center" } })
+        local head = Kit.header({ { "Unit" }, { "Pts", 50, "Center" }, { "Rank", 116, "Center" }, { "XP", 40, "Center" }, { "Crusade", 54, "Center" }, { "Kills", 44, "Center" }, { "Honours", 62, "Center" }, { "Scars", 46, "Center" } })
         head.attributes.padding = "10 10 0 0"
         nodes[#nodes + 1] = head
         local items, pager = ctx:page(list, 10, "roster")
         for _, u in ipairs(items) do
-            local honours = #u.battleHonours + (u.enhancement and 1 or 0)
+            local honours = #u.battleHonours
             nodes[#nodes + 1] = Kit.row({
                 ctx:button((u.isCharacter and "♦ " or "") .. Kit.clip(u.name, 34), function() ctx:go("unit", { unitId = u.id }) end, { style = "link", align = "Left", bold = true }),
                 Kit.text(u.pointsCost, { w = 50, align = "Center" }),
                 Kit.text(u.pendingHonours > 0 and "Pick honour" or Progression.rankName(u), { w = 116, align = "Center", size = 14, bold = u.pendingHonours > 0, color = u.pendingHonours > 0 and C.gold or C.text }),
                 Kit.text(u.canGainXP and u.experiencePoints or "-", { w = 40, align = "Center" }),
-                Kit.text(Progression.crusadePoints(u), { w = 40, align = "Center" }),
+                Kit.text(Progression.crusadePoints(u), { w = 54, align = "Center" }),
                 Kit.text(u.combatTallies.unitsDestroyed, { w = 44, align = "Center" }),
                 Kit.text(honours, { w = 62, align = "Center", color = honours > 0 and C.good or C.muted }),
                 Kit.text(#u.battleScars, { w = 46, align = "Center", color = #u.battleScars > 0 and C.bad or C.muted }),
@@ -102,21 +102,47 @@ local function gone(ctx)
     return { Kit.text("This unit is no longer in the campaign.", { h = 30 }), Kit.row({ ctx:button("Back to forces", function() ctx.view.stack = {} ctx:go("forces") ctx.view.stack = {} end, { w = 160 }), Kit.space() }) }
 end
 
-local function historyTab(u)
-    local nodes, rows = {}, Stats.unitHistory(u.id)
-    if #rows == 0 then return { Kit.text("No battles recorded for this unit.", { color = C.muted }) } end
-    for i = 1, math.min(12, #rows) do
-        local r = rows[i]
-        nodes[i] = Kit.row({
-            Kit.text("Battle " .. (r.battle.number or "?"), { w = 80 }),
-            Kit.text(r.result:sub(1, 1):upper() .. r.result:sub(2), { w = 50, color = RESULT_COLOR[r.result], bold = true }),
-            Kit.text("+" .. r.xp .. " XP", { w = 70 }),
-            Kit.text(Kit.count(r.kills, "kill"), { w = 70 }),
-            Kit.text(r.destroyed and Kit.clip("Destroyed" .. (r.outcome and ". " .. r.outcome or ""), 48) or "Survived", { color = r.destroyed and C.bad or C.muted }),
-        }, { h = 28, pad = "12 8 2 2", color = C.card })
+-- Everything written about the unit in full, and its battles, latest first.
+local function historyTab(ctx, u)
+    local rows = Stats.unitHistory(u.id)
+    local nodes = { Kit.card({ Kit.text("Wargear: " .. (u.equipment ~= "" and u.equipment or "not recorded"), { size = 13, h = 66, top = true }),
+        Kit.text("Notes: " .. (u.notes ~= "" and u.notes or "none"), { size = 13, h = 50, top = true, color = C.muted }) }, { spacing = 4 }) }
+    if #rows == 0 then nodes[2] = Kit.text("No battles recorded for this unit.", { color = C.muted }) return nodes end
+    local items, pager = ctx:page(rows, 10, "unitHistory")
+    for _, r in ipairs(items) do
+        local foes = {}
+        for _, p in ipairs(r.battle.participants) do
+            if p.playerId ~= u.ownerId and not (p.team and p.team == r.team) then foes[#foes + 1] = Kit.clip(p.name, 14) end
+        end
+        nodes[#nodes + 1] = Kit.row({
+            ctx:button("Battle " .. (r.battle.number or "?"), function() ctx:go("battleDetail", { battleId = r.battle.id }) end, { w = 86, h = 26, size = 13 }),
+            Kit.text(r.result:sub(1, 1):upper() .. r.result:sub(2), { w = 44, color = RESULT_COLOR[r.result], bold = true, size = 14 }),
+            Kit.text("vs " .. Kit.clip(table.concat(foes, ", "), 26), { size = 14 }),
+            Kit.text("+" .. r.xp .. " XP", { w = 56, size = 14 }),
+            Kit.text(Kit.count(r.kills, "kill"), { w = 56, size = 14 }),
+            Kit.text(r.destroyed and Kit.clip(r.outcome and r.outcome ~= "Passed" and r.outcome or "Destroyed", 32) or "Survived", { w = 220, size = 14, color = r.destroyed and C.bad or C.muted }),
+        }, { h = 32, pad = "8 8 3 3", color = C.card })
     end
+    nodes[#nodes + 1] = pager
     return nodes
 end
+
+-- Units with a rank-up honour to pick; the viewer's own first
+App.register("honours", {
+    section = "forces", title = "Honours to pick",
+    build = function(ctx)
+        local nodes = {}
+        local items, pager = ctx:page(ctx:waiting(), 12, "waiting")
+        for _, u in ipairs(items) do
+            nodes[#nodes + 1] = Kit.row({ Kit.seat(Store.campaign.players[u.ownerId], { w = 200, text = Kit.clip(Store.campaign.players[u.ownerId].name, 18) }),
+                Kit.text(Kit.clip(u.name, 34), { bold = true }), Kit.text(Progression.rankName(u), { w = 120, color = C.gold }),
+                ctx:button("Choose", function() ctx:go("honour", { unitId = u.id, bonus = false }) end, { w = 90, disabled = not ctx:canEdit(u.ownerId) }) }, { h = 38, pad = "12 8 2 2", color = C.card })
+        end
+        if #items == 0 then nodes[1] = Kit.text("Every honour has been picked.", { h = 30 }) end
+        nodes[#nodes + 1] = pager
+        return nodes
+    end,
+})
 
 App.register("unit", {
     section = "forces",
@@ -128,25 +154,27 @@ App.register("unit", {
         local edit = ctx:canEdit(u.ownerId) and not u.isFallen
         local nextAt, kind = Progression.nextRankAt(u, rules), tags(u)
         local nodes = { Kit.row({
-            Kit.seat(owner, { w = 170, text = Kit.clip(owner.name, 16) }),
+            Kit.seat(owner, { w = 170, text = Kit.clip(owner.name, 14) }),
             Kit.text(Kit.clip((u.unitType ~= "" and u.unitType ~= u.name and u.unitType .. " · " or "") .. u.pointsCost .. " pts · " .. Kit.count(u.modelCount, "model") .. (kind ~= "" and " · " .. kind or ""), 72), { size = 14, color = C.muted }),
         }, { h = 26 }) }
-        if u.isFallen then nodes[#nodes + 1] = Kit.text("Permanently destroyed. The card is kept for the record.", { color = C.bad, bold = true }) end
+        if u.isFallen then nodes[#nodes + 1] = Kit.text((u.isRetired and "Retired." or "Permanently destroyed.") .. " The card is kept for the record.", { color = C.bad, bold = true }) end
         nodes[#nodes + 1] = Kit.row({
             ctx:button("Edit card", function() ctx:go("unitForm", { unitId = u.id, playerId = u.ownerId }) end, { disabled = not edit }),
-            ctx:button(ctx.params.history and "Show card" or "Battle history", function() ctx.params.history = not ctx.params.history end),
+            ctx:button(ctx.params.history and "Show card" or "History and notes", function() ctx.params.history = not ctx.params.history end),
             ctx:button("Requisition", function() ctx.view.playerId = u.ownerId ctx:go("requisitions", { unitId = u.id }) end, { disabled = not edit }),
-            ctx:button("Destroyed", function() ctx:confirm("Mark " .. u.name .. " as permanently destroyed? It leaves the roster but its history is kept.", "Destroy unit", function() Campaign.killUnit(u.id) end) end, { disabled = not edit }),
+            u.isFallen and ctx:button("Return to roster", function() Campaign.returnUnit(u.id) end, { disabled = not ctx:canEdit(u.ownerId) })
+                or ctx:button("Leaves the force", function() ctx:confirm(u.name .. " leaves the roster; its card and history are kept. Did it retire, or was it permanently destroyed?", "Destroyed", function() Campaign.killUnit(u.id) end,
+                    { "Retired", function() Campaign.killUnit(u.id, true) end }) end, { disabled = not edit }),
             ctx:button("Delete", function() ctx:confirm("Delete " .. u.name .. "? Use this for mistakes: its card and history are erased.", "Delete unit", function() Campaign.deleteUnit(u.id) ctx:back() end) end, { disabled = not ctx:canEdit(u.ownerId) }),
         }, { h = 34 })
         if ctx.params.history then
-            for _, n in ipairs(historyTab(u)) do nodes[#nodes + 1] = n end
+            for _, n in ipairs(historyTab(ctx, u)) do nodes[#nodes + 1] = n end
             return nodes
         end
 
         local function tally(label, key, custom)
             local value = custom and (t.custom[key] or 0) or t[key]
-            return Kit.row({ Kit.text(label, { size = 14 }), ctx:stepper(value, function(d) Campaign.adjustTally(u.id, key, d, custom) end, { min = 0, w = 116, h = 28, bw = 30, disabled = not edit }) }, { h = 28 })
+            return Kit.row({ Kit.text(label, { size = 14 }), ctx:stepper(value, function(d) ctx:notify(Campaign.adjustTally(u.id, key, d, custom), true) end, { min = 0, w = 116, h = 28, bw = 30, disabled = not edit }) }, { h = 28 })
         end
         local left = {
             Kit.row({ Kit.heading(Progression.rankName(u)), Kit.text("Crusade Points " .. Progression.crusadePoints(u), { w = 160, align = "Right", bold = true }) }, { h = 26 }),
@@ -163,10 +191,12 @@ App.register("unit", {
         left[#left + 1] = tally("Battles", "battlesParticipated")
         left[#left + 1] = tally("Units destroyed", "unitsDestroyed")
         left[#left + 1] = tally("Times destroyed", "timesDestroyed")
-        for i = 1, math.min(4, #rules.unitTallies) do left[#left + 1] = tally(Kit.clip(rules.unitTallies[i].name, 20), rules.unitTallies[i].name, true) end
+        local extra, morePager = ctx:page(rules.unitTallies, 4, "tallies")
+        for _, x in ipairs(extra) do left[#left + 1] = tally(Kit.clip(x.name, 20), x.name, true) end
+        left[#left + 1] = morePager
 
         -- Name of an honour or scar; a click shows its full text below the card.
-        local detail
+        local detail = nil
         local function entry(x, name, summary)
             local open = ctx.params.detail == x.id
             if open then detail = { name = name, text = summary } end
@@ -177,26 +207,39 @@ App.register("unit", {
         local right = { Kit.row({ Kit.heading("Honours " .. #u.battleHonours .. " / " .. Progression.honourCap(u, rules)),
             ctx:button(u.pendingHonours > 0 and "Choose (" .. u.pendingHonours .. ")" or "Add bonus", function() ctx:go("honour", { unitId = u.id, bonus = u.pendingHonours < 1 }) end,
                 { w = 118, h = 28, size = 14, style = u.pendingHonours > 0 and "primary" or "normal", disabled = not edit or not u.canGainXP }) }, { h = 28 }) }
+        -- A long card is paged so that everything stays on screen.
+        local long = #u.battleHonours + #u.battleScars > 9
+        local honours, honourPager = ctx:page(u.battleHonours, long and 4 or 99, "cardHonours")
+        local scars, scarPager = ctx:page(u.battleScars, long and 3 or 99, "cardScars")
+        local enhancement = nil
         if u.enhancement then
-            right[#right + 1] = Kit.row({ Kit.column({ Kit.text(Kit.clip(u.enhancement.name, 34), { bold = true, size = 14, h = 18 }), Kit.text("Enhancement · " .. (u.enhancement.pointsCost or 0) .. " pts", { size = 12, color = C.muted, h = 16 }) }, { spacing = 0 }),
+            enhancement = Kit.row({ Kit.column({ Kit.text(Kit.clip(u.enhancement.name, 34), { bold = true, size = 14, h = 18 }), Kit.text("Enhancement · " .. (u.enhancement.pointsCost or 0) .. " pts", { size = 12, color = C.muted, h = 16 }) }, { spacing = 0 }),
                 ctx:button("X", function() ctx:confirm("Remove " .. u.enhancement.name .. "? Its points come off the unit.", "Remove", function() Campaign.removeEnhancement(u.id) end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
         end
-        for _, h in ipairs(u.battleHonours) do
+        for _, h in ipairs(honours) do
             local what = h.category == "Weapon Modification" and h.weapon .. ": " .. h.name or h.name
             right[#right + 1] = Kit.row({ entry(h, what, (h.tier and h.tier .. " relic. " or "") .. (h.description or "")),
-                ctx:button("X", function() ctx:confirm("Remove " .. h.name .. " from " .. u.name .. "?" .. (h.fromRank and " The unit can then choose its honour again." or ""), "Remove", function() Campaign.removeHonour(u.id, h.id, true) end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
+                ctx:button("X", function()
+                    if not h.fromRank then return ctx:confirm("Remove " .. h.name .. " from " .. u.name .. "?", "Remove", function() Campaign.removeHonour(u.id, h.id) end) end
+                    ctx:confirm("Has " .. u.name .. " lost " .. h.name .. " (its weapon was replaced, or a new honour takes its place), or was it picked by mistake? After a mistake the unit chooses again.",
+                        "It was lost", function() Campaign.removeHonour(u.id, h.id) end, { "Picked by mistake", function() Campaign.removeHonour(u.id, h.id, true) end })
+                end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
         end
+        right[#right + 1] = honourPager
+        right[#right + 1] = enhancement
         if #u.battleHonours == 0 and not u.enhancement then right[#right + 1] = Kit.text("None yet", { size = 14, color = C.muted, h = 20 }) end
         right[#right + 1] = Kit.row({ Kit.heading("Scars " .. #u.battleScars .. " / " .. rules.maxScars, { color = C.bad }),
             ctx:button("Add scar", function() ctx:go("scar", { unitId = u.id }) end, { w = 118, h = 28, size = 14, disabled = not edit or not u.canGainXP or #u.battleScars >= rules.maxScars }) }, { h = 28 })
-        for _, s in ipairs(u.battleScars) do
+        for _, s in ipairs(scars) do
             right[#right + 1] = Kit.row({ entry(s, s.name, s.description or ""),
                 ctx:button("X", function() ctx:confirm("Remove " .. s.name .. " for free? Repair and Recuperate removes one for RP.", "Remove", function() Campaign.removeScar(u.id, s.id) end) end, { w = 30, h = 28, disabled = not edit }) }, { h = 36 })
         end
+        right[#right + 1] = scarPager
         if #u.battleScars == 0 then right[#right + 1] = Kit.text("None", { size = 14, color = C.muted, h = 20 }) end
 
         left[#left + 1], right[#right + 1] = Kit.space(), Kit.space()
-        local h = 118 + 42 * (#u.battleHonours + #u.battleScars + (u.enhancement and 1 or 0))
+        local h = 118 + 42 * (#honours + #scars + (u.enhancement and 1 or 0) + (honourPager and 1 or 0) + (scarPager and 1 or 0))
+        if morePager then h = math.max(h, 346) end
         nodes[#nodes + 1] = Kit.row({ Kit.card(left, { spacing = 6, flex = 0.8 }), Kit.card(right, { spacing = 6 }) }, { h = math.min(540, math.max(304, h)), spacing = 8 })
         nodes[#nodes + 1] = detail and Kit.card({ Kit.text(detail.name .. ": " .. (detail.text ~= "" and detail.text or "no effect written down."), { size = 14, h = 54, top = true }) }, { pad = "12 12 6 6" }) or Kit.card({ Kit.text(Kit.clip("Wargear: " .. (u.equipment ~= "" and u.equipment or "not recorded"), 190), { size = 13, h = 34, top = true, color = C.muted }),
             Kit.text(Kit.clip("Notes: " .. (u.notes ~= "" and u.notes or "none"), 95), { size = 13, h = 18, color = C.muted }) }, { spacing = 2, pad = "12 12 6 6" })
@@ -252,10 +295,15 @@ App.register("unitForm", {
                 if ctx:report(Campaign.updateUnit(u.id, data)) then ctx:back() ctx:notify("Unit saved.", true) end
                 return
             end
-            local unit, reason = Campaign.addUnit(ctx.params.playerId, data)
-            if not unit then return ctx:notify(reason) end
-            if again then ctx.view.form = {} else ctx:back() end
-            ctx:notify("Added " .. unit.name .. ".", true)
+            local function add()
+                local unit, reason = Campaign.addUnit(ctx.params.playerId, data)
+                if not unit then return ctx:notify(reason) end
+                if again then ctx.view.form = {} else ctx:back() end
+                ctx:notify("Added " .. unit.name .. ".", true)
+            end
+            local over = Campaign.overSupply(ctx.params.playerId, data.pointsCost)
+            if over == 0 or Utils.trim(data.name) == "" then return add() end
+            ctx:confirm("That puts the force " .. over .. " pts over its Supply Limit. Add it anyway?", "Add anyway", add)
         end
         return {
             line("Unit name", ctx:input("name", { placeholder = "e.g. Brother-Captain Thane", limit = 50 })),
@@ -298,16 +346,16 @@ App.register("honour", {
             ctx:choice(options, f.category, function(c) f.category, f.picks = c, {} end),
         }
         if #u.battleHonours >= Progression.honourCap(u, rules) then
-            nodes[#nodes + 1] = Kit.text("This unit has its maximum number of honours. Remove one on its card first" .. (bonus and "." or ", or pass this one up."), { color = C.bad })
+            nodes[#nodes + 1] = Kit.text("This unit has its maximum number of honours. To swap, remove one on its card as lost" .. (bonus and "." or ", or pass this one up."), { color = C.bad })
         end
 
         if f.category == "Weapon Modification" then
             nodes[#nodes + 1] = Kit.row({ Kit.text("Weapon", { w = 90 }), ctx:input("weapon", { placeholder = "Weapon being modified", limit = 40 }) }, { h = 36 })
-            nodes[#nodes + 1] = Kit.row({ Kit.text("The weapon gains two different modifications. Choose two, or roll."),
+            nodes[#nodes + 1] = Kit.row({ Kit.text("Choose two, or roll. Use the CHARACTER's or Unit Champion's weapon if there is one, and not a relic's or an Enhancement's.", { size = 13 }),
                 ctx:button("Roll two", function()
                     local a = math.random(#Library.WEAPON_MODS)
                     f.picks = { a, (a + math.random(#Library.WEAPON_MODS - 1) - 1) % #Library.WEAPON_MODS + 1 }
-                end, { w = 120 }) }, { h = 34 })
+                end, { w = 120 }) }, { h = 36 })
             for i, m in ipairs(Library.WEAPON_MODS) do
                 local on = Utils.indexOf(f.picks, i) ~= nil
                 nodes[#nodes + 1] = Kit.row({ ctx:check(m.name, on, function()
@@ -357,6 +405,10 @@ App.register("honour", {
 
 -- Import -------------------------------------------------------------------------------
 
+local FREE_ENHANCEMENTS = "Enhancements in the list are added without paying RP."
+
+local function gains(u) return not (u.isEpicHero or u.isSwarm or u.isFortification) and u.canGainXP ~= false end
+
 local function readList(ctx, text)
     local f = ctx.view.form
     local list, reason = RosterImport.parse(text)
@@ -382,18 +434,21 @@ App.register("import", {
             for i, u in ipairs(f.list.units) do if not f.skip[i] then total, count = total + u.pointsCost, count + 1 end end
             local after = Campaign.supplyUsed(p.id) + total
             local nodes = { Kit.text((f.list.faction or "Army list") .. (f.list.detachment and " · " .. f.list.detachment or "") .. "  into  " .. p.name .. "'s force", { bold = true }),
+                Kit.text(f.list.plain and "Text lists do not always mark Epic Heroes, Swarms and Fortifications: switch \"Gains XP\" off for them. " .. FREE_ENHANCEMENTS or FREE_ENHANCEMENTS, { h = 36, size = 13, color = C.info, top = true }),
                 Kit.text(count .. " units, " .. total .. " pts. Supply will be " .. after .. " of " .. p.supplyLimit .. (after > p.supplyLimit and ": over the limit." or "."), { color = after > p.supplyLimit and C.bad or C.muted }) }
-            local items, pager = ctx:page(f.list.units, 11, "import")
+            local items, pager = ctx:page(f.list.units, 10, "import")
             for n, u in ipairs(items) do
-                local i = ((ctx.view.pages.import or 1) - 1) * 11 + n
+                local i = ((ctx.view.pages.import or 1) - 1) * 10 + n
                 nodes[#nodes + 1] = Kit.row({ ctx:check(f.skip[i] and "Skip" or "Add", not f.skip[i], function() f.skip[i] = not f.skip[i] or nil end, { w = 84 }),
-                    Kit.text(Kit.clip(u.name, 30) .. (u.isEpicHero and " (Epic)" or u.isCharacter and " (Char)" or ""), { bold = true }),
-                    Kit.text(u.enhancement and Kit.clip(u.enhancement.name, 24) or "", { w = 190, size = 13, color = C.gold }),
+                    Kit.text(Kit.clip(u.name, u.isCharacter and 21 or 27) .. (u.isEpicHero and " (Epic)" or u.isCharacter and " (Char)" or ""), { bold = true }),
+                    Kit.text(u.enhancement and Kit.clip(u.enhancement.name, 20) or "", { w = 150, size = 13, color = C.gold }),
+                    ctx:check("Gains XP", gains(u), function() u.canGainXP = not gains(u) if u.canGainXP then u.isSwarm, u.isFortification, u.isEpicHero = nil, nil, nil end end, { w = 88, h = 28, size = 13 }),
                     Kit.text(Kit.count(u.modelCount, "model"), { w = 80, size = 14, color = C.muted }), Kit.text(u.pointsCost .. " pts", { w = 70, align = "Right" }) }, { h = 34, pad = "8 12 2 2", color = C.card })
             end
             nodes[#nodes + 1] = pager
             nodes[#nodes + 1] = Kit.row({ ctx:button("Choose another list", function() f.list = nil end, { w = 190 }), Kit.space(),
                 ctx:button("Add " .. Kit.count(count, "unit"), function()
+                    local function add()
                     Vault.backup()
                     for i, u in ipairs(f.list.units) do if not f.skip[i] then Campaign.addUnit(p.id, Utils.deepCopy(u)) end end
                     local change = {}
@@ -404,6 +459,9 @@ App.register("import", {
                     if f.fromTab then Vault.write(Vault.IMPORT_TAB, "") end
                     ctx:back()
                     ctx:notify("Added " .. Kit.count(count, "unit") .. " to " .. p.name .. "'s force.", true)
+                    end
+                    if after <= p.supplyLimit then return add() end
+                    ctx:confirm("That puts the force " .. (after - p.supplyLimit) .. " pts over its Supply Limit. Add them anyway?", "Add anyway", add)
                 end, { w = 190, style = "primary", bold = true, disabled = count == 0 }) }, { h = 40 })
             return nodes
         end
@@ -421,12 +479,16 @@ App.register("import", {
             Kit.card({ Kit.heading("Download from a link"), Kit.text("A direct link to the raw text or JSON file.", { color = C.muted }),
                 Kit.row({ ctx:input("url", { placeholder = "https://", limit = 400 }), ctx:button("Download", function()
                     local url, color, form = Utils.trim(f.url), ctx.color, f
-                    if not url:match("^https?://%S+$") then return ctx:notify("Enter a link that starts with https://") end
+                    if url:sub(1, 8):lower() ~= "https://" or #url < 12 or url:find(" ", 1, true) then return ctx:notify("Enter a link that starts with https://") end
                     ctx:notify("Downloading...", true)
                     WebRequest.get(url, function(request)
                         -- The player may have moved on while this was downloading.
                         if ctx.view.form ~= form then return end
-                        if request.is_error then ctx:notify("Download failed: " .. tostring(request.error)) else f.fromTab = nil readList(ctx, request.text) end
+                        -- "Not found" pages are not an error to TTS.
+                        local code = tonumber(request.response_code) or 200
+                        if request.is_error then ctx:notify("Download failed: " .. tostring(request.error))
+                        elseif code >= 400 then ctx:notify("Download failed: the site answered " .. code .. ".")
+                        else f.fromTab = nil readList(ctx, request.text) end
                         App.requestRender(color)
                     end)
                 end, { w = 130 }) }, { h = 36 }) }),

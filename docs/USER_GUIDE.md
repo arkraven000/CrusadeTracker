@@ -24,29 +24,36 @@ All of it can be changed later under Settings, Campaign and Rules.
 3. Press *Read notebook*, untick anything you do not want, and press *Add*.
 
 Units already in your force are left unticked, so importing an updated list adds only what is new.
-Check model counts and keywords afterwards; plain text lists do not always contain them.
+Plain text lists do not always say which units are Epic Heroes, Swarms or Fortifications. Switch *Gains XP* off for those
+before adding, and check model counts and keywords afterwards. Enhancements in the list are added without paying RP.
+You are asked first if the list or unit goes over your Supply Limit.
 
-Click a unit to open its card: XP, tallies, honours, scars, Enhancement, wargear, notes and battle history.
+Click a unit to open its card: XP, tallies, honours, scars, Enhancement and wargear. *History and notes* shows its battles and
+everything written about it. Removing an honour asks whether it was lost for good or picked by mistake; after a mistake the
+unit chooses again. *Leaves the force* retires a unit or marks it destroyed; *Left the force* on the roster lists them, and
+*Return to roster* on the card brings one back.
 Click an honour or scar to read its full text. The + and - buttons are for corrections and for rewards the tracker does not know about.
 
 ## Record a battle
 
-Pick the players, the size and, on a map campaign, the hex. Then:
+Pick your opponents (you are already in), the size and, on a map campaign, the hex. Then:
 
-- **Armies**: tick the units that took part.
+- **Armies**: tick the units that took part, or press *Last army* or *Whole force*.
 - **Results**: victory points, enemy units each unit destroyed, bonus XP from agendas, who was Marked for
   Greatness, and which units were lost. The winner follows from victory points unless you choose a result.
-  Teammates' points are added together.
+  Teammates' points are added together. If only teammates play, each is on their own side.
 - **Aftermath**: roll Out of Action tests here or enter your own dice. A failed test costs a Battle Scar or a
   Battle Honour.
-- **Confirm**: check the rewards and save.
+- **Confirm**: check rewards, scars, losses and rank-ups, add notes, and save.
 
 Nothing changes until you save, and a half-entered battle survives closing the window or reloading.
 The latest battle can be undone from its page under **Battles**, then the one before it, up to ten back. Only what the
-battle gave is taken back; purchases, honours and edits made since then stay. If both players enter the same game,
-the second is asked whether it really is another game.
+battle gave is taken back; purchases, honours and edits made since then stay, and you are told if something no longer fits.
+*Undo and correct it* reopens the entries so you can change and save them again. If both players enter the same game,
+the second is asked at step 1 whether it really is another game.
 
-Units that rank up show *Pick honour* on the roster and appear on the dashboard.
+Units that rank up show *Pick honour* on the roster and appear on the dashboard; *All* there, or *Pick honours* on the battle's
+page, lists every one. A unit with three scars and no honours cannot be lost while such an honour is still waiting.
 
 ## Map
 
@@ -60,7 +67,8 @@ whose hex is at stake in step 1 of the battle.
 ## Rounds
 
 **Next round** on the dashboard lists what is still open: unplayed matchups, armies that have not moved, honours to pick.
-In the last round it becomes **Finish campaign**, which records the winner. A finished campaign can be reopened.
+In the last round it becomes **Finish campaign**, which records the winner. A finished campaign takes no more
+battles until it is reopened. An open-ended campaign is finished from the Campaign screen.
 
 ## Custom rules
 
@@ -70,10 +78,10 @@ Under **Lists**:
 | List | What it adds |
 |------|--------------|
 | Resources | A currency each player holds, with automatic income per battle and per win |
-| Requisitions and upgrades | Things to buy with RP or a resource, on the Requisitions screen |
+| Upgrades | Things to buy with RP or a resource, on the Requisitions screen. They can be given back |
 | Battle traits, relics, scars | Choices added to the standard ones |
 | Extra unit tallies | A counter on every unit card |
-| Strategic stances | A choice per player per round, on the Campaign screen |
+| Strategic stances | A choice per player, on the Campaign screen. It stays until changed |
 
 *Save for reuse* writes the rules to the notebook tab "Crusade Rules". They then show up as a starting point
 for new campaigns on any table with that tab.
@@ -88,10 +96,14 @@ for new campaigns on any table with that tab.
 - *Write rosters* puts readable Orders of Battle in the notebook.
 - Exports and backups contain players' names and Steam ids. Keep that in mind before posting one publicly.
 
-If saved data cannot be read, the tracker keeps the original and offers your backups. It never overwrites it by itself.
+If saved data cannot be read, the tracker keeps the original and offers your backups. It never overwrites it by itself, and
+when you choose one or start over, the unreadable data goes to the notebook tab "Crusade Unreadable".
+
+If another script wipes the screen, type `!crusade` to bring the tracker back.
 
 ## Who can change what
 
 Everyone, at first. **Settings > Campaign > Locked** limits players to their own force and their own battles.
 The host and promoted players can always change everything, and only they can lock or unlock.
+A force belongs to a Steam account, whatever seat that player takes. *Edit force* can give it to someone else.
 Spectators (Grey) have to take a seat to open a window.
