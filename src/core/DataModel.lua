@@ -11,7 +11,6 @@ local DataModel = {}
 
 --- Bump when the stored shape changes; Store.migrate upgrades older data.
 DataModel.SCHEMA = 2
-DataModel.VERSION = "2.0.0"
 
 --- Create a campaign
 -- @param name string Campaign name

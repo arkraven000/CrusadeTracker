@@ -19,8 +19,8 @@ local function restoreList(ctx)
     local items, pager = ctx:page(saved, 5, "saved")
     for _, s in ipairs(items) do
         nodes[#nodes + 1] = Kit.row({
-            Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }),
-            Kit.text(Kit.clip(s.title, 40), { w = 170, color = Kit.COLOR.muted, size = 14 }),
+            Kit.text(Kit.clip(s.name, 44) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }),
+            Kit.text(Kit.clip(s.label, 40), { w = 170, color = Kit.COLOR.muted, size = 14 }),
             ctx:button("Load", function()
                 local loaded, reason = Vault.load(s.title)
                 if not loaded then return ctx:notify(reason) end
@@ -115,7 +115,7 @@ steps[1] = function(ctx, form)
         end
         nodes[#nodes + 1] = Kit.row(cells, { h = 44 })
     end
-    nodes[#nodes + 1] = Kit.card({ Kit.text(chosen.name, { bold = true, size = 17 }), Kit.text(chosen.description, { h = 60, top = true, size = 15 }) }, { h = 106 })
+    nodes[#nodes + 1] = Kit.card({ Kit.text(chosen and chosen.name or "Your saved rules", { bold = true, size = 17 }), Kit.text(chosen and chosen.description or "Their notebook tab is gone, but the numbers read from it are kept here.", { h = 60, top = true, size = 15 }) }, { h = 106 })
     nodes[#nodes + 1] = Kit.text("Every number can be changed in step 4, and again later.", { color = Kit.COLOR.muted })
     return nodes
 end

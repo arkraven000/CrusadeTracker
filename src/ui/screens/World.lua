@@ -177,9 +177,10 @@ function tabs.teams(ctx)
         if renaming then ok, reason = Campaign.renameTeam(renaming.id, f.team) else ok, reason = Campaign.addTeam(f.team) end
         if ok then ctx.view.form = {} else ctx:notify(reason) end
     end, { w = 200, style = renaming and "primary" or "normal", disabled = not organise or (not renaming and #teams >= 6) }) }, { h = 34 })
-    for _, row in ipairs(Stats.teamStandings()) do
-        local t = row.team
-        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(t.name, 26) .. ": " .. Kit.count(row.points, "point"), { bold = true }),
+    local points = {}
+    for _, row in ipairs(Stats.teamStandings()) do points[row.team.id] = row.points end
+    for _, t in ipairs(teams) do -- in a fixed order: by points, rows would change places under the mouse
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(t.name, 26) .. ": " .. Kit.count(points[t.id], "point"), { bold = true }),
             Kit.text("Team bonus", { w = 90, size = 14, color = C.muted, align = "Right" }),
             ctx:stepper(t.campaignPoints, function(d) Campaign.correctTeamPoints(t.id, d) end, { min = 0, w = 126, disabled = not organise }),
             ctx:button("Rename", function() ctx.view.form = { renaming = t.id, team = t.name } end, { w = 84, disabled = not organise }),
@@ -331,7 +332,13 @@ App.register("requisitions", {
             for _, n in ipairs(purchaseView(ctx, p, req)) do nodes[#nodes + 1] = n end
             return nodes
         end
-        local upgrades = c.ruleset.upgrades
+        local upgrades = { unpack(c.ruleset.upgrades) }
+        -- Still theirs, though no longer for sale: it can be given back.
+        for _, have in ipairs(p.upgrades) do
+            local listed = false
+            for _, u in ipairs(upgrades) do listed = listed or u.name == have.name end
+            if not listed then upgrades[#upgrades + 1] = { name = have.name, description = "No longer in the campaign's rules.", gone = true } end
+        end
         if #upgrades > 0 then
             nodes[#nodes + 1] = ctx:choice({ { false, "Requisitions" }, { true, "Campaign upgrades" } }, ctx.view.upgrades or false, function(u) ctx.view.upgrades = u end)
         end
@@ -340,10 +347,10 @@ App.register("requisitions", {
             for _, u in ipairs(items) do
                 local owned = 0
                 for _, have in ipairs(p.upgrades) do if have.name == u.name then owned = owned + 1 end end
-                local currency = Ruleset.currency(c.ruleset, u.currency)
+                local currency = not u.gone and Ruleset.currency(c.ruleset, u.currency) or nil
                 nodes[#nodes + 1] = Kit.row({ Kit.column({ Kit.text(u.name .. (owned > 0 and "  (owned" .. (owned > 1 and " x" .. owned or "") .. ")" or ""), { bold = true, h = 20 }), Kit.text(Kit.clip(u.description, 130), { size = 13, h = 34, top = true, color = C.muted }) }, { spacing = 2 }),
-                    owned > 0 and ctx:button("Give back", function() ctx:confirm("Give back " .. u.name .. "? Its price is returned.", "Give back", function() ctx:report(Requisitions.returnUpgrade(p.id, u.name)) end) end, { w = 84, size = 13, disabled = not edit }) or Kit.space({ w = 1 }),
-                    ctx:button((u.cost or 0) .. " " .. Kit.clip(currency or u.currency, 22), function() ctx:report(Requisitions.purchaseUpgrade(p.id, u)) end,
+                    owned > 0 and ctx:button("Give back", function() ctx:confirm("Give back " .. u.name .. "? You get back what you paid, up to the RP limit.", "Give back", function() ctx:report(Requisitions.returnUpgrade(p.id, u.name)) end) end, { w = 84, size = 13, disabled = not edit }) or Kit.space({ w = 1 }),
+                    u.gone and Kit.space({ w = 184 }) or ctx:button((u.cost or 0) .. " " .. Kit.clip(currency or u.currency, 22), function() ctx:report(Requisitions.purchaseUpgrade(p.id, u)) end,
                         { w = 184, size = 13, disabled = not edit or (currency ~= nil and Campaign.balance(p.id, currency) < (u.cost or 0)) }) }, { h = 64, pad = "12 8 4 4", color = C.card })
             end
             nodes[#nodes + 1] = pager

@@ -40,10 +40,14 @@ function App.isOrganiser(color)
 end
 
 -- What this seat may do right now. Buttons and questions remember it, so one
--- drawn before the host locked the campaign, or demoted the player, does nothing.
+-- drawn before the host locked the campaign, demoted the player or gave their
+-- force to someone else does nothing.
 local function rights(color)
     local c = Store.campaign
-    return (c and c.settings.locked and "locked" or "open") .. (App.isOrganiser(color) and "+" or "")
+    local locked = c and c.settings.locked
+    local seat = Player[color]
+    local own = locked and Campaign.playerForSeat(color, seat and seat.steam_id or nil)
+    return (locked and "locked" or "open") .. (App.isOrganiser(color) and "+" or "") .. (own and own.id or "")
 end
 
 -- Context handed to screens -------------------------------------------------------
@@ -398,11 +402,12 @@ local function buildWindow(color, v)
     -- Keep button ids while the window's content is unchanged, so another
     -- player's action does not invalidate a click already on its way. Change them
     -- when it does change, so a late click can never hit a different button.
-    -- Rows can have the same buttons, so what the rows say counts too. Figures do
-    -- not: they change with every click on a counter, and quick clicks must all count.
+    -- Rows can have the same buttons, so what the rows say counts too, apart from
+    -- plain figures. Counters keep working under their old id for one more redraw
+    -- (see App.build): what they change is fixed, and quick clicks must all count.
     local function say(node)
         local text = node.tag == "Text" and node.attributes.text
-        if text and not text:match("^[%d%+%-]") then ctx.sig[#ctx.sig + 1] = text end
+        if text and not text:match("^[%+%-]?%d+$") then ctx.sig[#ctx.sig + 1] = text end
         for _, child in ipairs(node.children or {}) do say(child) end
     end
     for _, node in ipairs(columns) do say(node) end
@@ -412,7 +417,7 @@ local function buildWindow(color, v)
         local id = "ctBtn_" .. color .. "_" .. v.serial .. "_" .. i
         b.node.attributes.id = id
         b.node.attributes.onClick = App.prefix .. "crusadeTrackerClick"
-        App.clicks[id] = { color = color, fn = b.fn, again = b.again, rights = rights(color) }
+        App.clicks[id] = { color = color, fn = b.fn, again = b.again, rights = rights(color), steamId = v.steamId, screen = name }
     end
     return { tag = "VerticalLayout", children = parts, attributes = {
         id = "ctWindow_" .. color, visibility = color, width = WIDTH, height = HEIGHT, rectAlignment = v.dock,
@@ -423,6 +428,7 @@ end
 
 --- Build the complete UI tree
 function App.build()
+    local before = App.clicks
     App.clicks, App.inputs = {}, {}
     if App.locate then App.prefix = App.locate() end
     for color, v in pairs(App.views) do
@@ -437,6 +443,13 @@ function App.build()
         tooltip = "Crusade Tracker", tooltipPosition = "Left" } }
     for color, v in pairs(App.views) do
         if v.open then children[#children + 1] = buildWindow(color, v) end
+    end
+    for id, a in pairs(before) do
+        local v = App.views[a.color]
+        if a.again and not a.old and not App.clicks[id] and v and v.open and v.screen == a.screen and not v.confirm then
+            a.old = true
+            App.clicks[id] = a
+        end
     end
     return { tag = "Panel", attributes = { id = ROOT, raycastTarget = "false" }, children = children }
 end
@@ -503,6 +516,7 @@ end
 function App.onClick(player, id)
     local action = App.clicks[id]
     if not action or action.color ~= player.color then return end
+    if action.steamId ~= steamIdAt(player.color) then return App.requestRender(player.color) end -- drawn for whoever sat here before
     local v = view(player.color)
     v.notice = nil
     if action.rights ~= rights(player.color) then

@@ -3,7 +3,7 @@ return function(t)
 local test, eq, quiet, Mock, Driver, Scenario = t.test, t.eq, t.quiet, t.Mock, t.Driver, t.Scenario
 local W, R = "White", "Red"
 local function start(battles) Driver.boot() return Scenario.build(battles or 0) end
-local function click(...) for _, label in ipairs({ ... }) do Driver.click(W, label) end end
+local function click(...) for _, label in ipairs({ ... }) do if type(label) == "table" then Driver.click(W, label[1], label[2]) else Driver.click(W, label) end end end
 local function can(color, label) for _, b in ipairs(Driver.buttons(color)) do if b.text == label or b.text == "√ " .. label then return b end end return nil end
 local function player(name) for _, p in ipairs(require("src/crusade/Campaign").players()) do if p.name == name then return p end end end
 
@@ -119,5 +119,47 @@ test("honours can be lost or put back from the card", function()
     local had, waiting = #unit.battleHonours, unit.pendingHonours
     Driver.menu(W, "Forces") for _, b in ipairs(Driver.buttons(W)) do if b.text == unit.name or b.text == "♦ " .. unit.name then Driver.press(W, b) break end end
     click("X", "Picked by mistake") eq(#unit.battleHonours, had - 1) eq(unit.pendingHonours, waiting + 1) quiet()
+end)
+test("a question answered late does nothing to something else", function()
+    local c = start(3)
+    Driver.menu(W, "Battles") click("Open", "Undo battle") Driver.menu(R, "Battles") Driver.click(R, "Open") Driver.click(R, "Undo battle")
+    click({ "Undo battle", 1 }) Driver.click(R, "Undo battle", 1) eq(#c.battles, 2) assert(Driver.has(R, "no longer the latest"))
+    c.currentPhase = 1 Driver.menu(W, "Dashboard") click("Next round") Driver.menu(R, "Dashboard") Driver.click(R, "Next round")
+    click("Start round") Driver.click(R, "Start round") eq(c.currentPhase, 2)
+end)
+test("two people editing one rules list do not overwrite each other", function()
+    local c = start()
+    c.ruleset.resources = {} for _, n in ipairs({ "AA", "BB", "CC" }) do table.insert(c.ruleset.resources, { name = n, start = 0, perBattle = 0, perWin = 0 }) end
+    require("src/crusade/Campaign").syncResources() player("Ana").resources.CC = 7
+    Driver.menu(W, "Rules") click("Lists", { "Edit", 2 }) Driver.menu(R, "Rules") Driver.click(R, "Lists") Driver.click(R, "Remove") Driver.click(R, "Remove", 1)
+    eq(#c.ruleset.resources, 2) Driver.type(W, "_name", "BB two") click("Save") eq(c.ruleset.resources[1].name, "BB two") eq(c.ruleset.resources[2].name, "CC") eq(player("Ana").resources.CC, 7)
+    click({ "Edit", 2 }) table.remove(c.ruleset.resources, 2) Driver.type(W, "_name", "Lost") click("Save") eq(#c.ruleset.resources, 1) assert(Driver.has(W, "Yours was not saved"))
+end)
+test("team rows stay in place while their bonus changes", function()
+    local c = start()
+    Driver.menu(W, "Campaign") click("Teams") local teams = require("src/crusade/Campaign").teams()
+    for _ = 1, 6 do click({ "+", 3 }) end eq(teams[2].campaignPoints, 6) eq(teams[1].campaignPoints, 0)
+end)
+test("clicks on their way still reach the right counter, and no other button", function()
+    local c = start()
+    local C = require("src/crusade/Campaign") c.sites = {} for _, n in ipairs({ "1st Array", "2nd Array" }) do C.addSite(n) end
+    Driver.menu(W, "Campaign") click("Sites") local old = can(W, "Remove") C.removeSite(c.sites[1]) C.addSite("3rd Array")
+    require("src/ui/App").requestRender() Mock.step() Driver.press(W, old) eq(can(W, "Cancel"), nil)
+    Driver.menu(W, "Record battle") click("Bo", "Next", "Whole force", "Bo", "Whole force", "Next") local plus = can(W, "+1")
+    for _ = 1, 3 do crusadeTrackerClick(Player.White, "-1", plus.id) end Mock.step(2) crusadeTrackerClick(Player.White, "-1", plus.id) Mock.step()
+    local _, draft = next(c.drafts) eq(draft.participants[1].victoryPoints + draft.participants[2].victoryPoints, 4)
+    crusadeTrackerClick(Player.White, "-1", plus.id) Mock.step() eq(draft.participants[1].victoryPoints + draft.participants[2].victoryPoints, 4, "a very old one")
+end)
+test("a stranger in the seat cannot use the last player's buttons", function()
+    start()
+    local ana = player("Ana") Driver.menu(W, "Forces") local plus, rp = can(W, "+"), ana.requisitionPoints
+    Mock.seat({ { color = W, steam_name = "Gus", steam_id = "999" } }) crusadeTrackerClick(Player.White, "-1", plus.id) eq(ana.requisitionPoints, rp)
+end)
+test("archives of one campaign can be told apart, and old upgrades given back", function()
+    local c = start()
+    local V = require("src/persistence/Vault") V.archive() c.description = "x" V.archive() local seen = {}
+    for _, s in ipairs(V.saved()) do eq(seen[s.label], nil, s.label) seen[s.label] = true end assert(seen.Archive)
+    c.ruleset.upgrades = {} player("Ana").upgrades = { { name = "Old Forge", cost = 1, currency = "RP" } }
+    Driver.menu(W, "Requisitions") click("Campaign upgrades", "Give back", { "Give back", 1 }) eq(#player("Ana").upgrades, 0) quiet()
 end)
 end

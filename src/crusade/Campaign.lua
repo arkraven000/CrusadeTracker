@@ -215,6 +215,7 @@ end
 -- @param playerId string Player id
 function Campaign.removePlayer(playerId)
     local c = Store.campaign
+    if not c.players[playerId] then return end -- someone else was quicker
     local name = c.players[playerId].name
     for id, u in pairs(c.units) do
         if u.ownerId == playerId then c.units[id] = nil end

@@ -70,7 +70,7 @@ menu("Dashboard") shot("a0-crowd-dashboard") click("All") shot("a1-crowd-honours
 menu("Forces") shot("a2-crowd-forces") click({ "Page ›", 1 }) shot("a3-crowd-forces-page-2")
 menu("Forces") for _, b in ipairs(Driver.buttons(W)) do if b.text:find("Venerable", 1, true) then Driver.press(W, b) break end end
 shot("a4-crowd-unit") click("History and notes") shot("a5-crowd-unit-history")
-menu("Forces", "Import list") do local f = io.open("docs/Great Saga Balanced.json") table.insert(Mock.tabs, { title = "Crusade Import", body = f:read("*a"), color = "Grey" }) f:close() end
+menu("Forces", "Import list") do for i = #Mock.tabs, 1, -1 do if Mock.tabs[i].title == "Crusade Import" then table.remove(Mock.tabs, i) end end local f = io.open("docs/Great Saga Balanced.json") table.insert(Mock.tabs, { title = "Crusade Import", body = f:read("*a"), color = "Grey" }) f:close() end
 click("Read notebook") shot("a6-crowd-import")
 menu("Record battle") shot("b0-crowd-setup")
 do

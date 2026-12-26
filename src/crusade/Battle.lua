@@ -351,17 +351,23 @@ function Battle.xpFor(draft, participant, unit)
 end
 
 --- What a player will earn, up to the RP cap
--- @return table { result, rp, campaignPoints, resources = { [name] = amount } }
+-- After "Undo and correct it", whatever they had already spent of the first
+-- entry is not paid out again (draft.owed).
+-- @return table { result, rp, overCap (RP lost to the cap), campaignPoints, resources = { [name] = amount } }
 function Battle.rewards(draft, participant)
     local rules, result = Store.campaign.ruleset, Battle.result(draft, participant)
     local won, resources = result == "win", {}
+    local player = Store.campaign.players[participant.playerId]
+    local owed = draft.owed and draft.owed[participant.playerId] or { rp = 0, campaignPoints = 0, resources = {} }
     for _, r in ipairs(rules.resources) do
-        local gain = (r.perBattle or 0) + (won and (r.perWin or 0) or 0)
+        local gain = (r.perBattle or 0) + (won and (r.perWin or 0) or 0) - (owed.resources[r.name] or 0)
+        gain = math.max(gain, -(player.resources[r.name] or 0))
         if gain ~= 0 then resources[r.name] = gain end
     end
+    local due = rules.rpPerBattle + (won and rules.rpWin or 0) - owed.rp
     return { result = result, resources = resources,
-             rp = Campaign.rpRoom(participant.playerId, rules.rpPerBattle + (won and rules.rpWin or 0)),
-             campaignPoints = ({ win = rules.pointsWin, loss = rules.pointsLoss, draw = rules.pointsDraw })[result] }
+             rp = Campaign.rpRoom(participant.playerId, due), overCap = math.max(0, due - Campaign.rpRoom(participant.playerId, due)),
+             campaignPoints = math.max(({ win = rules.pointsWin, loss = rules.pointsLoss, draw = rules.pointsDraw })[result] - owed.campaignPoints, -player.campaignPoints) }
 end
 
 --- What becomes of a destroyed unit
@@ -461,7 +467,7 @@ function Battle.commit(draft)
         end
 
         local gains = entry.rewards
-        local change = { rp = 0, campaignPoints = gains.campaignPoints, resources = {}, result = gains.result }
+        local change = { rp = 0, overCap = gains.overCap, campaignPoints = gains.campaignPoints, resources = {}, result = gains.result }
         player.battleTally = player.battleTally + 1
         local tally = ({ win = "victories", loss = "losses", draw = "draws" })[gains.result]
         player[tally] = player[tally] + 1
@@ -524,12 +530,14 @@ end
 
 --- Take back what the last recorded battle changed. Purchases, honours and edits
 --- made since then stay.
--- @return boolean, string
-function Battle.undoLast()
+-- @param battleId string|nil Only undo this battle: refused when it is no longer the latest
+-- @return boolean, string, table What was already spent, per player id
+function Battle.undoLast(battleId)
     local c = Store.campaign
     local record = c.battles[#c.battles]
     if not record or not Battle.canUndo(record) then return false, "There is no battle to undo." end
-    local undo, short, before = record.undo, {}, {}
+    if battleId and record.id ~= battleId then return false, "That battle is no longer the latest. Nothing was undone." end
+    local undo, short, owed, before = record.undo, {}, {}, {}
     for _, issue in ipairs(Validator.check()) do before[issue] = true end
     for id, change in pairs(undo.units) do
         local u = c.units[id] -- nil when deleted since
@@ -552,9 +560,18 @@ function Battle.undoLast()
             p.battleTally = math.max(0, p.battleTally - 1)
             local tally = ({ win = "victories", loss = "losses", draw = "draws" })[change.result]
             p[tally] = math.max(0, p[tally] - 1)
-            if Campaign.addRP(id, -change.rp) ~= -change.rp then short[#short + 1] = p.name end
+            local points = p.campaignPoints
+            local rest = { rp = change.rp + Campaign.addRP(id, -change.rp), resources = {} }
+            local spent = rest.rp > 0
+            rest.rp = rest.rp + (change.overCap or 0) -- lost to the cap: correcting the battle does not bring it back
             Campaign.addCampaignPoints(id, -change.campaignPoints)
-            for name, amount in pairs(change.resources) do Campaign.addResource(id, name, -amount) end
+            rest.campaignPoints = change.campaignPoints + p.campaignPoints - points
+            for name, amount in pairs(change.resources) do
+                if p.resources[name] then rest.resources[name] = amount + Campaign.addResource(id, name, -amount) end
+                spent = spent or (rest.resources[name] or 0) > 0
+            end
+            if spent then short[#short + 1] = p.name end
+            owed[id] = rest
         end
     end
     if record.captured and Map.peek(record.hex).controlledBy == record.captured then
@@ -563,27 +580,37 @@ function Battle.undoLast()
     table.remove(c.battles)
     c.battleCount = (record.number or 1) - 1
     Campaign.log("battle", "Undid battle " .. (record.number or "?") .. ".")
-    local message = "Battle " .. (record.number or "") .. " was undone." .. (#short > 0 and " " .. table.concat(short, " and ") .. " had already spent the RP from it." or "")
+    local message = "Battle " .. (record.number or "") .. " was undone." .. (#short > 0 and " " .. table.concat(short, " and ") .. " had already spent some of what it earned." or "")
     -- Something given out since then may clash with what came back.
     for _, issue in ipairs(Validator.check()) do
         if not before[issue] then message = message .. " Check this: " .. issue break end
     end
-    return true, message
+    return true, message, owed
 end
 
 --- Undo the last battle and hand its entries back as a draft, to correct and save again
+-- @param battleId string|nil As for undoLast
 -- @return table|nil, string Draft and the undo message, or nil and the reason
-function Battle.reopen()
+function Battle.reopen(battleId)
     local c = Store.campaign
     local record = c.battles[#c.battles]
     local draft = record and record.undo and record.undo.draft
     if not draft then return nil, "This battle can no longer be edited." end
-    local ok, message = Battle.undoLast()
+    if c.finished then return nil, "The campaign is finished. Reopen it on the dashboard first." end
+    local ok, message, owed = Battle.undoLast(battleId)
     if not ok then return nil, message end
     draft = Utils.fillDefaults(Utils.deepCopy(draft), DataModel.createDraft())
     draft.committed, draft.twin, draft.step = nil, nil, 3
     -- It keeps its place in the campaign's history.
     draft.date, draft.phase = record.date, record.phase
+    -- What they had already spent is not paid a second time. It adds up when a battle is corrected again.
+    draft.owed = draft.owed or {}
+    for id, rest in pairs(owed) do
+        local old = draft.owed[id] or { rp = 0, campaignPoints = 0, resources = {} }
+        old.rp, old.campaignPoints = old.rp + rest.rp, old.campaignPoints + rest.campaignPoints
+        for name, amount in pairs(rest.resources) do old.resources[name] = (old.resources[name] or 0) + amount end
+        draft.owed[id] = old
+    end
     Battle.prune(draft)
     return draft, message
 end

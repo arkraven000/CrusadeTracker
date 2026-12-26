@@ -88,6 +88,14 @@ end
 -- remember what each tab's text turned out to be.
 local known = {}
 
+-- What tells saves of one campaign apart: "Archive 2" for "Crusade Archive: Vigilus 2".
+local function label(title, name)
+    if title:sub(1, #Vault.ARCHIVE_PREFIX) ~= Vault.ARCHIVE_PREFIX then return (title:gsub("^Crusade ", "")) end
+    local rest = title:sub(#Vault.ARCHIVE_PREFIX + 1)
+    if rest:sub(1, #name) == name then rest = rest:sub(#name + 1) end
+    return "Archive" .. rest
+end
+
 --- Campaigns present in this table's notebook
 -- @return table Array of { title, name, battles }
 function Vault.saved()
@@ -101,7 +109,7 @@ function Vault.saved()
                 memo = { body = tab.body }
                 known[tab.title] = memo
                 local campaign = Utils.trim(tab.body):sub(1, 1) == "{" and Store.decode(tab.body)
-                if campaign then memo.entry = { title = tab.title, name = campaign.name, battles = #campaign.battles } end
+                if campaign then memo.entry = { title = tab.title, label = label(tab.title, campaign.name), name = campaign.name, battles = #campaign.battles } end
             end
             if memo.entry then list[#list + 1] = memo.entry end
         end

@@ -202,10 +202,11 @@ function Requisitions.returnUpgrade(playerId, name)
         local u = player.upgrades[i]
         if u.name == name then
             table.remove(player.upgrades, i)
-            if u.currency == "RP" then Campaign.addRP(playerId, u.cost)
-            elseif player.resources[u.currency] then Campaign.addResource(playerId, u.currency, u.cost) end
-            Campaign.log("force", player.name .. " gave back " .. name .. " (" .. u.cost .. " " .. u.currency .. " returned).")
-            return true, name .. " was given back."
+            local back = u.currency == "RP" and Campaign.addRP(playerId, u.cost)
+                or player.resources[u.currency] and Campaign.addResource(playerId, u.currency, u.cost) or 0
+            local returned = back .. " " .. u.currency .. " returned"
+            Campaign.log("force", player.name .. " gave back " .. name .. " (" .. returned .. ").")
+            return true, name .. " was given back: " .. returned .. "."
         end
     end
     return false, player.name .. " does not have " .. name .. "."

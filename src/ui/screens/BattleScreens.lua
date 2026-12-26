@@ -188,11 +188,12 @@ steps[5] = function(ctx, draft)
     for _, p in ipairs(draft.participants) do
         local player, r = Store.campaign.players[p.playerId], Battle.rewards(draft, p)
         local result = r.result
-        local gains = { "+" .. r.rp .. " RP" .. (r.rp == 0 and rules.rpPerBattle > 0 and " (at the cap)" or "") }
+        local spent = draft.owed and draft.owed[p.playerId] and draft.owed[p.playerId].rp > 0
+        local gains = { Utils.signed(r.rp) .. " RP" .. (spent and " (already counted)" or r.rp == 0 and rules.rpPerBattle > 0 and " (at the cap)" or "") }
         if captor == player then gains[#gains + 1] = "takes " .. Map.label(draft.hex) end
-        if r.campaignPoints > 0 then gains[#gains + 1] = "+" .. Kit.count(r.campaignPoints, "campaign point") end
+        if r.campaignPoints ~= 0 then gains[#gains + 1] = (r.campaignPoints > 0 and "+" or "") .. Kit.count(r.campaignPoints, "campaign point") end
         for _, res in ipairs(rules.resources) do
-            if r.resources[res.name] then gains[#gains + 1] = "+" .. r.resources[res.name] .. " " .. res.name end
+            if r.resources[res.name] then gains[#gains + 1] = Utils.signed(r.resources[res.name]) .. " " .. res.name end
         end
         nodes[#nodes + 1] = Kit.row({ Kit.seat(player, { w = 210, text = Kit.clip(player.name, 20) }), Kit.text(RESULT_TEXT[result], { w = 50, bold = true, color = RESULT_COLOR[result] }),
             Kit.text(p.victoryPoints .. " VP", { w = 64 }), Kit.text(Kit.clip(table.concat(gains, ", "), 56), { size = 14, color = C.muted }) }, { h = 32, pad = "12 8 2 2", color = C.card })
@@ -331,16 +332,16 @@ App.register("battleDetail", {
             ctx:button("Undo battle", function()
                 local function leave() ctx:go("history") ctx.view.stack = {} end
                 ctx:confirm("Undo battle " .. (b.number or "") .. "? The XP, tallies, scars, RP and territory it gave are taken back. Purchases, honours and edits made since then stay.", "Undo battle",
-                    function() if ctx:report(Battle.undoLast()) then leave() end end,
-                    { "Undo and correct it", function()
+                    function() if ctx:report(Battle.undoLast(b.id)) then leave() end end,
+                    b.undo.draft and not c.finished and { "Undo and correct it", function()
                         if Battle.isStarted(ctx:draft()) then return ctx:notify("Finish or clear the battle you are entering first.") end
-                        local draft, message = Battle.reopen()
+                        local draft, message = Battle.reopen(b.id)
                         if not draft then return ctx:notify(message) end
                         ctx:setDraft(draft)
                         leave()
                         ctx:go("battle")
                         ctx:notify(message .. " Correct it and save it again.", true)
-                    end })
+                    end } or nil)
             end, { w = 130, disabled = not last or not ctx:canOrganise() }) }, { h = 34 }) }
         local rows, waiting, written = {}, {}, (b.notes or "") ~= ""
         for _, p in ipairs(b.participants) do
@@ -369,7 +370,7 @@ App.register("battleDetail", {
         end
         for _, p in ipairs(b.participants) do
             nodes[#nodes + 1] = Kit.row({ Kit.seat({ color = p.color or "Grey", name = p.name }, { w = 220, text = Kit.clip(p.name, 20) }), Kit.text(RESULT_TEXT[p.result], { w = 60, bold = true, color = RESULT_COLOR[p.result] }),
-                Kit.text(p.victoryPoints .. " VP", { w = 70 }), Kit.text("+" .. (p.rp or 0) .. " RP" .. ((p.campaignPoints or 0) > 0 and ", +" .. Kit.count(p.campaignPoints, "campaign point") or ""), { size = 13, color = C.muted }) }, { h = 34, pad = "12 8 2 2", color = C.card })
+                Kit.text(p.victoryPoints .. " VP", { w = 70 }), Kit.text(Utils.signed(p.rp or 0) .. " RP" .. ((p.campaignPoints or 0) > 0 and ", +" .. Kit.count(p.campaignPoints, "campaign point") or ""), { size = 13, color = C.muted }) }, { h = 34, pad = "12 8 2 2", color = C.card })
             for _, id in ipairs(p.units) do rows[#rows + 1] = { id = id, color = p.color or "Grey" } end
         end
         if b.captured and c.players[b.captured] then nodes[#nodes + 1] = Kit.text(c.players[b.captured].name .. " captured " .. Map.label(b.hex) .. ".", { color = C.gold }) end

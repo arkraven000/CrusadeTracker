@@ -80,7 +80,7 @@ function tabs.data(ctx)
     local saved = Vault.saved()
     local items, pager = ctx:page(saved, 4, "saved")
     for _, s in ipairs(items) do
-        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 34) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }), Kit.text(Kit.clip(s.title, 34), { w = 150, size = 14, color = C.muted }),
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(s.name, 44) .. " · " .. Kit.count(s.battles, "battle"), { bold = true }), Kit.text(Kit.clip(s.label, 34), { w = 150, size = 14, color = C.muted }),
             ctx:button("Load", function() ctx:confirm("Replace the current campaign with \"" .. s.name .. "\" (" .. Kit.count(s.battles, "battle") .. ")?", "Load it", function()
                 -- Read it first: the backup may replace the very tab being loaded.
                 local loaded, reason = Vault.load(s.title)

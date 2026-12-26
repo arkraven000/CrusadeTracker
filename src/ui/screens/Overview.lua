@@ -55,7 +55,11 @@ App.register("dashboard", {
                     elseif last then
                         ctx:confirm("Finish the campaign? " .. Stats.leader() .. "." .. unfinished(c), "Finish", function() Campaign.finish(Stats.leader()) end)
                     else
-                        ctx:confirm("Start round " .. (c.currentPhase + 1) .. "?" .. unfinished(c), "Start round", function() Campaign.setPhase(c.currentPhase + 1) end)
+                        local from = c.currentPhase
+                        ctx:confirm("Start round " .. (from + 1) .. "?" .. unfinished(c), "Start round", function()
+                            if c.currentPhase ~= from then return ctx:notify("Someone has already changed the round.") end
+                            Campaign.setPhase(from + 1)
+                        end)
                     end
                 end, { w = 140, disabled = not ctx:canOrganise() or #c.battles == 0 and last }),
                 ctx:button("Record battle", function() ctx:go("battle") end, { w = 140, style = "primary", bold = true, disabled = c.finished ~= nil }),

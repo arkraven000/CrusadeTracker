@@ -105,5 +105,6 @@ If another script wipes the screen, type `!crusade` to bring the tracker back.
 
 Everyone, at first. **Settings > Campaign > Locked** limits players to their own force and their own battles.
 The host and promoted players can always change everything, and only they can lock or unlock.
-A force belongs to a Steam account, whatever seat that player takes. *Edit force* can give it to someone else.
+A force belongs to a Steam account, whatever seat that player takes. *Edit force* can give it to someone else. *Unlink* there
+removes the account; the force then belongs to whoever sits in its colour.
 Spectators (Grey) have to take a seat to open a window.

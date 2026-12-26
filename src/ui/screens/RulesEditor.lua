@@ -72,17 +72,23 @@ local function listEditor(ctx, rules, state, changed, readOnly)
                 for _, f in ipairs(def.fields) do
                     entry[f.key] = f.number and math.max(0, Utils.toInt(state.entry[f.key], 0)) or Utils.trim(state.entry[f.key])
                 end
+                -- Someone else may have changed the list meanwhile, so look the entry up again.
+                local at = state.index and Utils.indexOf(rules[def.key], state.index)
+                if state.index and not at then
+                    state.entry, state.index = nil, nil
+                    return ctx:notify("Someone else has just changed or removed this " .. def.singular .. ". Yours was not saved.")
+                end
                 if entry.name == "" then return ctx:notify("Give the " .. def.singular .. " a name.") end
                 for i, e in ipairs(rules[def.key]) do
-                    if i ~= state.index and e.name:lower() == entry.name:lower() then return ctx:notify("There is already a " .. def.singular .. " called " .. entry.name .. ".") end
+                    if i ~= at and e.name:lower() == entry.name:lower() then return ctx:notify("There is already a " .. def.singular .. " called " .. entry.name .. ".") end
                 end
                 -- A copy of a core scar would lose the effects the tracker applies for it.
                 local core = ({ scars = Library.SCARS, traits = Library.TRAITS, relics = Library.RELICS })[def.key]
                 for _, e in ipairs(core or {}) do
                     if e.name:lower() == entry.name:lower() then return ctx:notify(e.name .. " is already in the standard list.") end
                 end
-                local before = state.index and rules[def.key][state.index]
-                if before then rules[def.key][state.index] = entry else table.insert(rules[def.key], entry) end
+                local before = state.index -- the entry being edited
+                if before then rules[def.key][at] = entry else table.insert(rules[def.key], entry) end
                 if before and def.key == "resources" then
                     for _, u in ipairs(rules.upgrades) do if (u.currency or ""):lower() == before.name:lower() then u.currency = entry.name end end
                 end
@@ -101,7 +107,7 @@ local function listEditor(ctx, rules, state, changed, readOnly)
     end
     local items, pager = ctx:page(rules[def.key], 6, "rules_" .. def.key)
     for _, entry in ipairs(items) do
-        local index, detail = Utils.indexOf(rules[def.key], entry), {}
+        local detail = {}
         for _, f in ipairs(def.fields) do
             if f.key ~= "name" and entry[f.key] ~= nil and entry[f.key] ~= "" then
                 detail[#detail + 1] = f.key == "description" and entry[f.key] or (f.label:gsub("%s*%(.*", "") .. " " .. entry[f.key])
@@ -109,7 +115,7 @@ local function listEditor(ctx, rules, state, changed, readOnly)
         end
         nodes[#nodes + 1] = Kit.row({
             Kit.column({ Kit.text(entry.name, { bold = true, h = 20 }), Kit.text(Kit.clip(table.concat(detail, " · "), 78), { size = 13, h = 18, color = Kit.COLOR.muted }) }, { spacing = 2 }),
-            ctx:button("Edit", function() state.entry, state.index = Utils.deepCopy(entry), index end, { w = 70, disabled = readOnly }),
+            ctx:button("Edit", function() state.entry, state.index = Utils.deepCopy(entry), entry end, { w = 70, disabled = readOnly }),
             ctx:button("Remove", function()
                 if def.key == "resources" then
                     for _, u in ipairs(rules.upgrades) do

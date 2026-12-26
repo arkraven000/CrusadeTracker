@@ -21,7 +21,10 @@ const run = (cmd, args) => new Promise((done) => {
 
 (async () => {
   let failed = 0;
-  if (!fs.existsSync(path.join(cwd, "dist", "Global.bundled.lua"))) console.log("dist/ is missing: the bundle is not tested. Run npm run build first.");
+  const bundle = path.join(cwd, "dist", "Global.bundled.lua");
+  const newest = (dir) => Math.max(...fs.readdirSync(dir, { withFileTypes: true }).map((e) => (e.isDirectory() ? newest(path.join(dir, e.name)) : fs.statSync(path.join(dir, e.name)).mtimeMs)));
+  if (!fs.existsSync(bundle)) console.log("dist/ is missing: the bundle is not tested. Run npm run build first.");
+  else if (fs.statSync(bundle).mtimeMs < newest(path.join(cwd, "src"))) console.log("dist/ is older than src/: the bundle tested is not the current one. Run npm run build.");
   const moon = require("./moonsharp").prepare();
   if (!moon) {
     console.log("mono is missing: NOT tested on MoonSharp, the interpreter the game uses.");

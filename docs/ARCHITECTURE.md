@@ -47,7 +47,8 @@ To add a preset, add a `PRESETS` entry; `set` holds only what differs from the b
 A battle is a draft until `Battle.commit`, which validates everything, works out all the rewards, and only then
 changes the campaign. The preview uses the same functions (`Battle.results`, `rewards`, `xpFor`, `outcome`, `captor`), so it
 promises exactly what is saved. `battle.undo` holds what the battle changed (not a snapshot), so `Battle.undoLast` can take back
-exactly that after other edits. The last ten battles keep it.
+exactly that after other edits. `Battle.reopen` turns it back into a draft; `draft.owed` holds what the
+players had already spent, so saving again does not pay it twice. The last ten battles keep it.
 
 ## UI
 
@@ -58,8 +59,10 @@ back and kept.
 - A screen is `App.register(name, { title, build = function(ctx) return { nodes } end })`. A build that errors shows
   a message instead of breaking the window.
 - `ctx:button(label, fn, options)` binds a closure. Ids contain a serial that changes when the window's buttons or
-  texts change, so a late click cannot hit a different button. Texts that start with a figure do not count, so quick
-  clicks on a counter all do.
+  texts change, so a late click cannot hit a different button. Plain numbers do not count. Counters (`again = true`)
+  keep working under their old id for one more redraw, so quick clicks all count.
+- A question that acts on "the latest" of something remembers which one it asked about, because another player may
+  have answered the same question first.
 - A button also remembers what its seat was allowed to do. If that has changed when it is pressed, nothing happens.
 - After a click the window ignores further clicks until it is redrawn, so nothing is bought or saved twice. Counters
   pass `again = true` to allow quick repeats.
