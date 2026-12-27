@@ -51,4 +51,6 @@ The imitation cannot prove these. Go through them in Tabletop Simulator before p
     `/execute print((("90"):gsub("‹", "<")))` prints `<0`. That confirms the game's Lua behaves like the one tested here.
 11. Type a name with accents, Cyrillic or an emoji, and notes with line breaks. They come back unchanged after another player clicks.
 12. Put the block in a bag and take it out: the campaign is still there.
-13. Text is readable, and nothing overlaps at your usual resolution and UI scale.
+13. Start a Dominatus campaign, record a battle, close the phase, choose a Relic, save and reload.
+14. Paste a rules file into the "Crusade Rules" tab and press Rules > Load rules.
+15. Text is readable, and nothing overlaps at your usual resolution and UI scale.

@@ -13,6 +13,7 @@ require("src/ui/screens/Overview")
 require("src/ui/screens/Forces")
 require("src/ui/screens/BattleScreens")
 require("src/ui/screens/World")
+require("src/ui/screens/PhaseScreens")
 require("src/ui/screens/Settings")
 
 -- `self` is the scripted object, or absent / the Global object in a Global script.

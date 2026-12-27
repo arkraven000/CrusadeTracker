@@ -8,6 +8,7 @@ local Utils = require("src/core/Utils")
 local Campaign = require("src/crusade/Campaign")
 local Progression = require("src/crusade/Progression")
 local Map = require("src/crusade/Map")
+local Ruleset = require("src/rules/Ruleset")
 
 local Stats = {}
 
@@ -25,7 +26,7 @@ function Stats.standings()
     for _, p in ipairs(Campaign.players()) do
         local row = { player = p, points = Stats.campaignPoints(p), wins = p.victories, draws = p.draws, losses = p.losses,
                       battles = p.battleTally, hexes = Map.enabled() and Map.held(p.id) or 0,
-                      units = 0, xp = 0, kills = 0, crusadePoints = 0, honours = 0, scars = 0 }
+                      cards = #p.cards, agendas = 0, averageVP = 0, units = 0, xp = 0, kills = 0, crusadePoints = 0, honours = 0, scars = 0 }
         for _, u in ipairs(Campaign.roster(p.id)) do
             row.units = row.units + 1
             row.xp = row.xp + u.experiencePoints
@@ -34,6 +35,13 @@ function Stats.standings()
             row.honours = row.honours + #u.battleHonours
             row.scars = row.scars + #u.battleScars
         end
+        local vp, n = 0, 0
+        for _, b in ipairs(Store.campaign.battles) do
+            for _, q in ipairs(b.participants) do
+                if q.playerId == p.id then vp, n, row.agendas = vp + q.victoryPoints, n + 1, row.agendas + (q.agendaGained or 0) end
+            end
+        end
+        if n > 0 then row.averageVP = math.floor(vp / n + 0.5) end
         for _, u in ipairs(Campaign.fallen(p.id)) do row.kills = row.kills + u.combatTallies.unitsDestroyed end
         rows[#rows + 1] = row
     end
@@ -70,11 +78,84 @@ function Stats.teamStandings()
     return rows
 end
 
+--- What each side has scored in the current phase: teams, and players without one
+-- @return table Array of { id, name, order, points, wins (in this phase), members }
+function Stats.sides()
+    local c, rows, byPlayer = Store.campaign, {}, {}
+    local function add(id, name, points, members)
+        local row = { id = id, name = name, order = #rows + 1, points = points, wins = 0, members = members }
+        rows[#rows + 1] = row
+        for _, p in ipairs(members) do
+            row.points = row.points + Stats.campaignPoints(p)
+            byPlayer[p.id] = row
+        end
+    end
+    local players = Campaign.players()
+    for _, t in ipairs(Campaign.teams()) do
+        local members = {}
+        for _, p in ipairs(players) do if p.allianceId == t.id then members[#members + 1] = p end end
+        add(t.id, t.name, t.campaignPoints, members)
+    end
+    for _, p in ipairs(players) do if not byPlayer[p.id] then add(p.id, p.name, 0, { p }) end end
+    for _, b in ipairs(c.battles) do
+        if b.phase == c.currentPhase then
+            local counted = {} -- a battle won together is one win
+            for _, p in ipairs(b.participants) do
+                local row = byPlayer[p.playerId]
+                if row and p.result == "win" and not counted[row] then row.wins, counted[row] = row.wins + 1, true end
+            end
+        end
+    end
+    return rows
+end
+
+--- What each side has been awarded for the phases closed so far
+-- @return table Side id -> score
+function Stats.scores()
+    local scores = {}
+    for _, s in ipairs(Stats.sides()) do scores[s.id] = 0 end
+    for _, e in ipairs(Store.campaign.phaseResults) do
+        for _, r in ipairs(e.rows) do if scores[r.id] then scores[r.id] = scores[r.id] + r.award end end
+    end
+    return scores
+end
+
+-- Who leads a campaign whose phases are scored one by one.
+local function phaseLeaders()
+    local c, scores, rows = Store.campaign, Stats.scores(), {}
+    local rules, closed = c.ruleset, c.phaseResults[#c.phaseResults]
+    local final = rules.lastPhaseDecides == 1 and closed and rules.phases > 0 and closed.phase >= rules.phases and closed or nil
+    local purse = rules.tieResource == 1 and rules.resources[1]
+    for _, s in ipairs(Stats.sides()) do
+        local row = { name = s.name, order = s.order, keys = { 0, scores[s.id], 0 } }
+        for _, r in ipairs(final and final.rows or {}) do
+            -- Dominatus phases have no points: their Narrative Points are the result.
+            if r.id == s.id then row.keys[1] = Ruleset.isDominatus(rules) and r.award or r.points or 0 end
+        end
+        for _, p in ipairs(purse and s.members or {}) do row.keys[3] = row.keys[3] + (p.resources[purse.name] or 0) end
+        rows[#rows + 1] = row
+    end
+    local function compare(a, b)
+        for i = 1, 3 do if a.keys[i] ~= b.keys[i] then return a.keys[i] - b.keys[i] end end
+        return 0
+    end
+    table.sort(rows, function(a, b)
+        local d = compare(a, b)
+        if d ~= 0 then return d > 0 end
+        return a.order < b.order
+    end)
+    local names = {}
+    for _, r in ipairs(rows) do if compare(r, rows[1]) == 0 then names[#names + 1] = r.name end end
+    return names
+end
+
 --- Who is ahead: teams when there are any, otherwise players
 -- @return string e.g. "Team One wins", "Ana and Bo tie"
 function Stats.leader()
     local rows, names = Stats.teamStandings(), {}
-    if #rows == 0 then
+    if Ruleset.scoresPhases(Store.campaign.ruleset) then
+        names, rows = phaseLeaders(), {}
+    elseif #rows == 0 then
         rows = Stats.standings()
     else
         -- Players without a team compete on their own.
@@ -93,7 +174,7 @@ function Stats.leader()
 end
 
 --- Best units by a metric
--- @param metric string "xp" | "kills" | "crusadePoints" | "battles"
+-- @param metric string "xp" | "kills" | "crusadePoints" | "battles" | "destroyed"
 -- @param playerId string|nil Only this player's units
 -- @return table Array of { unit, value }
 function Stats.topUnits(metric, playerId)
@@ -102,6 +183,7 @@ function Stats.topUnits(metric, playerId)
         kills = function(u) return u.combatTallies.unitsDestroyed end,
         crusadePoints = Progression.crusadePoints,
         battles = function(u) return u.combatTallies.battlesParticipated end,
+        destroyed = function(u) return u.combatTallies.timesDestroyed end,
     })[metric]
     local rows = {}
     for _, u in pairs(Store.campaign.units) do
@@ -135,7 +217,7 @@ function Stats.overview()
 end
 
 --- What a unit did in each battle, newest first
--- @return table Array of { battle, result, xp, kills, destroyed, outcome }
+-- @return table Array of { battle, result, xp, kills, destroyed, outcome, upgrade }
 function Stats.unitHistory(unitId)
     local rows = {}
     for i = #Store.campaign.battles, 1, -1 do
@@ -143,7 +225,7 @@ function Stats.unitHistory(unitId)
         for _, p in ipairs(b.participants) do
             if Utils.indexOf(p.units, unitId) then
                 rows[#rows + 1] = { battle = b, result = p.result, team = p.team, xp = b.xp[unitId] or 0, kills = b.kills[unitId] or 0,
-                    destroyed = b.destroyed[unitId] or false, outcome = b.outOfAction[unitId] and b.outOfAction[unitId].outcome }
+                    destroyed = b.destroyed[unitId] or false, upgrade = b.upgrades[unitId], outcome = b.outOfAction[unitId] and b.outOfAction[unitId].outcome }
             end
         end
     end
@@ -151,16 +233,16 @@ function Stats.unitHistory(unitId)
 end
 
 --- A player's campaign battle by battle, oldest first
--- @return table Array of { battle, result, victoryPoints, xp, totalXP }
+-- @return table Array of { battle, result, victoryPoints, xp, totalXP, totalVP }
 function Stats.timeline(playerId)
-    local rows, total = {}, 0
+    local rows, total, points = {}, 0, 0
     for _, b in ipairs(Store.campaign.battles) do
         for _, p in ipairs(b.participants) do
             if p.playerId == playerId then
                 local xp = 0
                 for _, id in ipairs(p.units) do xp = xp + (b.xp[id] or 0) end
-                total = total + xp
-                rows[#rows + 1] = { battle = b, result = p.result, victoryPoints = p.victoryPoints, xp = xp, totalXP = total }
+                total, points = total + xp, points + p.victoryPoints
+                rows[#rows + 1] = { battle = b, result = p.result, victoryPoints = p.victoryPoints, xp = xp, totalXP = total, totalVP = points }
             end
         end
     end

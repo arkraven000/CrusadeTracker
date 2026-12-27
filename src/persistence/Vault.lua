@@ -152,12 +152,11 @@ function Vault.exportRules(rules)
 end
 
 --- Ruleset saved in this table's notebook
--- @return table|nil Ruleset
+-- @return table|nil, string Ruleset, or nil and the reason
 function Vault.savedRules()
-    local ok, data = pcall(JSON.decode, Vault.read(Vault.RULES_TAB) or "")
-    if not ok or type(data) ~= "table" or type(data.rules) ~= "table" then return nil end
-    local complete, rules = pcall(Ruleset.complete, data.rules)
-    return complete and rules or nil
+    local text = Vault.read(Vault.RULES_TAB)
+    if not text then return nil, "The notebook has no tab \"" .. Vault.RULES_TAB .. "\". Press Save for reuse to make one." end
+    return Ruleset.read(text)
 end
 
 --- Write readable Orders of Battle to the notebook
@@ -165,15 +164,17 @@ end
 function Vault.writeRosters()
     local c, out = Store.campaign, {}
     local function add(s) out[#out + 1] = s end
-    add(c.name .. " - round " .. c.currentPhase)
+    local dominatus = Ruleset.isDominatus(c.ruleset)
+    add(c.name .. " - " .. Ruleset.phaseWord(c.ruleset):lower() .. " " .. c.currentPhase)
     for _, p in ipairs(Campaign.players()) do
         add("")
         add("=== " .. p.name .. (p.faction ~= "" and " (" .. p.faction .. ")" or "") .. " ===")
-        add("Supply " .. Campaign.supplyUsed(p.id) .. "/" .. p.supplyLimit .. "   RP " .. p.requisitionPoints ..
+        for _, card in ipairs(p.cards) do add("* " .. card.name .. " (" .. card.kind .. ")") end
+        add(dominatus and "Agenda Achieved cards " .. p.agendaCards .. "   Record " .. p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L" or "Supply " .. Campaign.supplyUsed(p.id) .. "/" .. p.supplyLimit .. "   RP " .. p.requisitionPoints ..
             "   Record " .. p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L")
         for _, u in ipairs(Campaign.roster(p.id)) do
-            add("- " .. u.name .. ", " .. u.pointsCost .. " pts, " .. Progression.rankName(u) .. ", " .. u.experiencePoints .. " XP, " ..
-                Progression.crusadePoints(u) .. " Crusade Points, " .. u.combatTallies.unitsDestroyed .. " kills")
+            add("- " .. u.name .. ", " .. u.pointsCost .. " pts, " .. (dominatus and "" or Progression.rankName(u) .. ", " .. u.experiencePoints .. " XP, " ..
+                Progression.crusadePoints(u) .. " Crusade Points, ") .. u.combatTallies.unitsDestroyed .. " kills")
             local extra = {}
             for _, h in ipairs(u.battleHonours) do extra[#extra + 1] = h.name end
             if u.enhancement then extra[#extra + 1] = u.enhancement.name end

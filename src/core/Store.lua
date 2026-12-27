@@ -241,6 +241,10 @@ function Store.migrate(c)
         Utils.fillDefaults(hex, DataModel.createHex())
         if hex.controlledBy and not c.players[hex.controlledBy] then hex.controlledBy = nil end
     end
+    for _, e in ipairs(c.phaseResults) do
+        Utils.fillDefaults(e, { phase = 1, rows = {}, before = { players = {}, teams = {} } })
+        for _, r in ipairs(e.rows) do Utils.fillDefaults(r, { id = "", name = "Unknown", award = 0 }) end
+    end
     for _, s in ipairs(c.sites) do Utils.fillDefaults(s, { name = "Site", level = 1 }) end
     c.undo = nil
     c.schema = DataModel.SCHEMA

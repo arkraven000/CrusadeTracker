@@ -34,6 +34,8 @@ const run = (cmd, args) => new Promise((done) => {
     ["Lua 5.1", lua, ["tests/run.lua"]],
     ...(moon ? [1, 2, 3, 4].map((n) => [`MoonSharp, part ${n} of 4`, moon[0], [...moon.slice(1), "tests/run.lua", `${n}/4`]]) : []),
     ...MENU.map((m) => ["", lua, ["tests/crawl.lua", m]]),
+    ...["Dashboard", "Forces", "Record battle", "Battles", "Campaign", "Cards", "Statistics", "Rules", "Settings"].map((m) => ["", lua, ["tests/crawl.lua", m, "dominatus"]]),
+    ...["Dashboard", "Record battle", "Campaign", "Statistics", "Rules"].map((m) => ["", lua, ["tests/crawl.lua", m, "phases"]]),
   ];
   const worker = async () => {
     for (let job; (job = jobs.shift()); ) {

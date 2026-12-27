@@ -3,6 +3,24 @@
 What each review found, what was changed, and what was left as it is. How reviews are done: `REVIEW_GUIDE.md`.
 None of this has been run in the real game; what still has to be checked there is listed in `BUILD.md`.
 
+## Version 2.2.0, December 2026
+
+Corrections after checking the published rules, and a new mode. Not reviewed by a second team yet.
+
+- **Armageddon** had the wrong length and team names: it now has four phases and Gatebreakers, Desecrators and Marauders.
+- **Pariah Nexus and Armageddon** added all points up over the whole campaign. Each phase is now scored by itself, as in the
+  books, and can be closed, corrected and reopened. Pariah Nexus points now also depend on the battle size. Its book gives two different
+  numbers for an Incursion win; the table's 2 is used.
+- **Play On** was one preset with invented scoring. There are now three. Seasons 1 and 2 use the scoring of the books they were played with.
+  Season 3 is still a stand-in, and says so.
+- **Rules files and notes**, so that season 3 can be added without code. Names the tracker does not know are reported.
+- **Dominatus**, as a separate mode. Card effects are short reminders in our own words.
+- Found while testing: closing a phase with a Relic still to choose merged two draws into one, so that a player lost a Relic.
+  The phase now waits for the choice.
+
+A random test played 105 scored campaigns on Lua 5.1: 1,833 battles, 603 undone, 175 phases closed, 76 reopened. Undo and reopen put
+back exactly what was there every time.
+
 ## Review 2, December 2026
 
 Five reviewers (rules, domain, persistence and TTS, UX, architecture) worked separately. A first grader reproduced their
@@ -86,7 +104,7 @@ The game runs MoonSharp, which differs from the standard Lua the tests used. Non
 - Very long names of players, teams or units are shortened. Names that differ only at the end can then look alike.
 - `scripts/generate-map.js` and `assets/map_scene.svg` are not used by the mod. They were there before and do no harm.
 - Some one-line changes to the code still go unnoticed by the tests. Those that would change a stored number were covered first.
-- The scoring of the Play On preset is a suggestion, because Play On Tabletop's written rules were not available.
+- The scoring of the Play On preset is a suggestion, because Play On Tabletop's written rules were not available. (Changed in 2.2.0 for seasons 1 and 2.)
 
 ### Grades
 

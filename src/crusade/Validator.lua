@@ -7,6 +7,7 @@ local Store = require("src/core/Store")
 local Campaign = require("src/crusade/Campaign")
 local Progression = require("src/crusade/Progression")
 local Library = require("src/rules/Library")
+local Ruleset = require("src/rules/Ruleset")
 
 local Validator = {}
 
@@ -21,9 +22,13 @@ function Validator.check()
     end
     for _, p in ipairs(Campaign.players()) do
         local used = Campaign.supplyUsed(p.id)
-        if used > p.supplyLimit then add(p.name .. " is over their Supply Limit (" .. used .. " of " .. p.supplyLimit .. ").") end
+        if used > p.supplyLimit and not Ruleset.isDominatus(rules) then add(p.name .. " is over their Supply Limit (" .. used .. " of " .. p.supplyLimit .. ").") end
         if rules.maxRP > 0 and p.requisitionPoints > rules.maxRP then add(p.name .. " has more than " .. rules.maxRP .. " RP.") end
         if p.battleTally ~= p.victories + p.losses + p.draws then add(p.name .. "'s results do not add up to their battle tally.") end
+        if p.agendaCards > rules.agendaMax then add(p.name .. " has more than " .. rules.agendaMax .. " Agenda Achieved cards.") end
+        for i, card in ipairs(p.cards) do
+            for j = 1, i - 1 do if p.cards[j].name == card.name then add(p.name .. " has the card " .. card.name .. " twice.") end end
+        end
         local relics = {}
         for _, u in ipairs(Campaign.roster(p.id)) do
             if #u.battleHonours > Progression.honourCap(u, rules) then add(u.name .. " has too many Battle Honours.") end

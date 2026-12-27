@@ -3,12 +3,12 @@
 ```
 src/
   core/         Global (entry point), Store (the live campaign and its saved form), DataModel (factories), Utils
-  rules/        Ruleset (editable numbers, lists, presets), Library (scars, weapon modifications, generic traits and relics)
-  crusade/      Campaign (players, teams, units), Progression (one unit), Battle, Requisitions, Map, Stats, Validator
+  rules/        Ruleset (editable numbers, lists, presets, rules files), DominatusDeck (its locations, agendas, cards), Library (scars, weapon modifications, generic traits and relics)
+  crusade/      Campaign (players, teams, units), Progression (one unit), Battle, Requisitions, Map, Phases (closing and reopening), Dominatus, Stats, Validator
   import/       RosterImport (New Recruit JSON and plain text)
   persistence/  Vault (notebook tabs: backups, exports, pasted text, saved rules)
   ui/           Kit (element builders), App (windows, clicks, rendering), screens/
-tests/          run.lua (rules.lua, window.lua), crawl.lua, screens.lua, screens.js, harness/ (TTS imitation, MoonSharp host)
+tests/          run.lua (rules.lua, modes.lua, window.lua), crawl.lua, screens.lua, screens.js, harness/ (TTS imitation, MoonSharp host)
 ```
 
 Lower layers never call the UI. Screens read the campaign and change it through the services in `crusade/`.
@@ -20,11 +20,12 @@ Lower layers never call the UI. Screens read the campaign and change it through 
 ```
 campaign  id, schema, name, description, ruleset, currentPhase, settings {locked, tableMap}
   players[id]    name, color, steamId, faction, supplyLimit, requisitionPoints, results, campaignPoints,
-                 resources{}, upgrades[], stance, mapHex, orderOfBattle[unit ids], allianceId
+                 resources{}, upgrades[], stance, mapHex, orderOfBattle[unit ids], allianceId, cards[], agendaCards, relicDraw
   units[id]      ownerId, name, pointsCost, modelCount, keywords, experiencePoints, rank, pendingHonours, honoursTaken,
                  combatTallies{}, battleHonours[], battleScars[], enhancement (one object or nil), isFallen, isRetired
   alliances[id]  teams            hexes["col,row"]  name, active, controlledBy
   battles[]      full records     log[]  last 400 events     sites[]     drafts["steam id@seat"]     finished
+  phaseResults[] closed phases, with what Phases.reopen puts back        location  Dominatus: name of this phase's location
 ```
 
 - `onSave` returns `Store.serialize()`. TTS calls it about every 10 seconds, so the text is cached and
@@ -41,6 +42,11 @@ Each campaign owns a copy of its ruleset. `Ruleset.FIELDS` and `Ruleset.LISTS` d
 the editor is generated from them. To add a rule number, add a `FIELDS` entry and read `rules.<key>` where it applies.
 What an honour is worth in Crusade Points and the relic tiers are fixed in `Library` and `Progression`.
 To add a preset, add a `PRESETS` entry; `set` holds only what differs from the baseline.
+`Ruleset.read` turns a rules file (`RULES_PACKS.md`) into a complete ruleset and reports names it does not know.
+
+`ruleset.mode` is "crusade" or "dominatus". Fields, lists and presets with a `mode` exist only there (`Ruleset.applies`). Screens ask
+`Dominatus.active()`. Campaigns with a result per phase (`Ruleset.scoresPhases`, always true for Dominatus) end a phase through
+`Phases.close`, never `Campaign.setPhase`. In Dominatus the `team` of a card or agenda is the alliance's place in the list, 0 for all.
 
 ## Battles
 

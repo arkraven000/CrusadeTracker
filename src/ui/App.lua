@@ -13,6 +13,8 @@ local Kit = require("src/ui/Kit")
 local Store = require("src/core/Store")
 local Campaign = require("src/crusade/Campaign")
 local Battle = require("src/crusade/Battle")
+local Dominatus = require("src/crusade/Dominatus")
+local Ruleset = require("src/rules/Ruleset")
 
 local App = { screens = {}, views = {}, clicks = {}, inputs = {}, prefix = "" }
 
@@ -24,7 +26,7 @@ local typing = {} -- seat colour -> Time.time of the last keystroke
 
 local NAV = {
     { "dashboard", "Dashboard" }, { "forces", "Forces" }, { "battle", "Record battle" }, { "history", "Battles" },
-    { "map", "Map" }, { "campaign", "Campaign" }, { "requisitions", "Requisitions" }, { "stats", "Statistics" },
+    { "map", "Map" }, { "campaign", "Campaign" }, { "requisitions", "Requisitions", mode = "crusade" }, { "cards", "Cards", mode = "dominatus" }, { "stats", "Statistics" },
     { "log", "Log" }, { "rules", "Rules" }, { "settings", "Settings" },
 }
 
@@ -369,7 +371,7 @@ local function buildWindow(color, v)
     if Store.campaign and not screen.wide then
         local links = {}
         for _, item in ipairs(NAV) do
-            if item[1] ~= "map" or Store.campaign.ruleset.map.enabled then
+            if (item[1] ~= "map" or Store.campaign.ruleset.map.enabled) and Ruleset.applies(item, Store.campaign.ruleset.mode) then
                 local here = item[1] == name or screen.section == item[1]
                 links[#links + 1] = ctx:button(item[2], function()
                     v.stack = {}
@@ -435,7 +437,7 @@ function App.build()
         if v.steamId ~= steamIdAt(color) then App.views[color] = nil end -- they left the seat
     end
     local children = {}
-    local waiting = Store.campaign and #Campaign.unitsAwaitingHonours() or 0
+    local waiting = Store.campaign and #Campaign.unitsAwaitingHonours() + #Dominatus.waiting() or 0
     children[1] = { tag = "Button", attributes = {
         id = "ctLauncher", onClick = App.prefix .. "crusadeTrackerLauncher", rectAlignment = "MiddleRight", offsetXY = "-6 0",
         width = 46, height = 150, text = "C\nR\nU\nS\nA\nD\nE" .. (waiting > 0 and "\n•" or ""), fontSize = 14, fontStyle = "Bold",

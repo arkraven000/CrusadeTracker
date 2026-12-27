@@ -7,12 +7,12 @@ Scenario.seats = {
 }
 
 --- Build a six-player team campaign through the domain services.
-function Scenario.build(battles)
+function Scenario.build(battles, preset)
     local Campaign, Ruleset = require("src/crusade/Campaign"), require("src/rules/Ruleset")
     local Battle, Map, Store = require("src/crusade/Battle"), require("src/crusade/Map"), require("src/core/Store")
     local Progression = require("src/crusade/Progression")
     math.randomseed(7)
-    local rules = Ruleset.create("playon")
+    local rules = Ruleset.create(preset or "playon")
     rules.resources = { { name = "Blackstone Fragments", start = 2, perBattle = 1, perWin = 1 } }
     rules.upgrades = { { name = "Fortified Outpost", cost = 3, currency = "Blackstone Fragments", description = "One hex you hold cannot be taken until the end of the next round, whatever the result of the battle fought over it." },
         { name = "Call the Reserves", cost = 1, currency = "RP", description = "Move your army two hexes this round." } }
@@ -72,6 +72,50 @@ function Scenario.build(battles)
     c.players[list[1].id].stance = "Aggressive"
     Store.touch()
     return c
+end
+
+--- A Dominatus campaign in its second phase: phase 1 closed, Relics drawn, two battles fought.
+function Scenario.dominatus()
+    local Campaign, Battle, Store = require("src/crusade/Campaign"), require("src/crusade/Battle"), require("src/core/Store")
+    local Dominatus, Phases = require("src/crusade/Dominatus"), require("src/crusade/Phases")
+    math.randomseed(11)
+    local factions, players = { "Space Wolves", "Orks", "Aeldari", "Adeptus Custodes", "Death Guard", "Drukhari" }, {}
+    for i, s in ipairs(Scenario.seats) do players[i] = { name = s.steam_name, color = s.color, steamId = "7656" .. s.color, faction = factions[i], team = (i - 1) % 3 + 1 } end
+    Campaign.create({ name = "Weekend on Armageddon", description = "", rules = require("src/rules/Ruleset").create("dominatus"), players = players })
+    local list = Campaign.players()
+    for _, p in ipairs(list) do
+        for j, name in ipairs({ "Warlord Prime", "Battle Leader", "Line Squad", "Heavy Support Platform", "Outriders" }) do
+            Campaign.addUnit(p.id, { name = name, pointsCost = 90 + j * 25, modelCount = j < 3 and 1 or 5, isCharacter = j < 3 })
+        end
+    end
+    local function battle(a, b, n)
+        local draft = Battle.newDraft({ list[a].id, list[b].id })
+        draft.mission = "Crucible of Battle"
+        for k, part in ipairs(draft.participants) do
+            local roster = Campaign.roster(part.playerId)
+            part.victoryPoints = 45 + (n * 17 + k * 23) % 50
+            for j, u in ipairs(roster) do
+                Battle.toggleUnit(draft, part.playerId, u.id)
+                if (n + j + k) % 3 > 0 then draft.kills[u.id] = (n + j + k) % 3 end
+                if (n + j) % 4 == 0 then draft.destroyed[u.id] = true end
+            end
+            part.agenda = Dominatus.agendas(part.playerId, Store.campaign.currentPhase)[n % 3 + 1].name
+            part.agendaGained = part.victoryPoints > 60 and 1 or 0
+            for j = 1, 2 do Battle.cycleUpgrade(draft, part, roster[j].id) end
+        end
+        for _, part in ipairs(draft.participants) do -- once every result is known
+            Battle.drawSpoils(draft, part)
+            if part.drawn then part.card = part.drawn[1] end
+        end
+        assert(Battle.commit(draft))
+    end
+    Dominatus.setLocation("The Morpheon Line")
+    for i, pair in ipairs({ { 1, 2 }, { 3, 4 }, { 5, 6 }, { 2, 3 }, { 4, 5 }, { 6, 1 } }) do battle(pair[1], pair[2], i) end
+    assert(Phases.close(1, {}))
+    Dominatus.setLocation("Blackfire Death Pits")
+    for i, pair in ipairs({ { 1, 5 }, { 2, 4 } }) do battle(pair[1], pair[2], i + 6) end
+    Store.touch()
+    return Store.campaign
 end
 
 local CROWD = { "White", "Red", "Blue", "Green", "Yellow", "Purple", "Pink", "Orange", "Teal", "Brown" }

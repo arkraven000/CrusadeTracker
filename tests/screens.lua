@@ -14,10 +14,10 @@ Mock.seat(Scenario.seats)
 Driver.boot()
 shot("00-closed")
 Driver.menu(W) shot("01-welcome")
-click("Start a campaign") Driver.type(W, "_name", "The Vigilus Campaign") click("Play On Style Team Crusade") shot("02-setup-campaign")
+click("Start a campaign") Driver.type(W, "_name", "The Vigilus Campaign") click("Play On S3: Ullanor's Shadow") shot("02-setup-campaign")
 click("Next", "Add everyone seated") shot("03-setup-players")
 click("Next", "Split evenly") shot("04-setup-teams")
-click("Next") for _, g in ipairs({ "Force", "Experience", "Ranks", "Casualties", "Requisitions", "Campaign", "Lists" }) do click(g) shot("05-setup-rules-" .. g:lower()) end
+click("Next") for _, g in ipairs({ "Force", "Experience", "Ranks", "Casualties", "Requisitions", "Campaign", "Scoring", "Lists", "Notes" }) do click(g) shot("05-setup-rules-" .. g:lower()) end
 click("Next") shot("06-setup-review")
 
 Driver.boot()
@@ -97,6 +97,33 @@ menu("Statistics") shot("d0-crowd-stats") click("Over time") shot("d1-crowd-time
 menu("Rules", "Lists") shot("d3-crowd-lists") menu("Rules", "Requisitions") shot("d4-rules-requisitions")
 menu("Settings") shot("d5-crowd-players") click("Save and share") shot("d6-crowd-saves")
 click({ "Campaign", 2 }, "End campaign", "End campaign") Mock.step(20) shot("d7-crowd-welcome")
+
+-- Campaigns that score each phase
+Mock.seat(Scenario.seats) Mock.tabs = {} Driver.boot() Scenario.build(9, "playon1")
+Driver.menu(W) shot("e0-phases-dashboard") click("Close phase 1") shot("e1-phases-close") click({ "Close phase 1", 1 }) shot("e2-phases-confirm") click("Close phase") shot("e3-phases-next")
+menu("Close phase 2") shot("e4-phases-reopen") menu("Statistics", "Phases") shot("e5-phases-stats") menu("Campaign", "Teams") shot("e6-phases-teams")
+menu("Rules", "Scoring") shot("e7-rules-scoring") click("Notes") shot("e8-rules-notes") click({ "Campaign", 2 }) shot("e9-rules-campaign") click("Lists", "Phase awards (3)") shot("e9b-rules-awards")
+click("Save for reuse", "Load rules") shot("e9c-rules-load")
+Driver.boot() require("src/crusade/Campaign").create({ name = "Season of Blood", rules = require("src/rules/Ruleset").create("playon2"), players = { { name = "Ana", color = "White", team = 1 }, { name = "Bo", color = "Red", team = 2 } } })
+for _, p in ipairs(require("src/crusade/Campaign").players()) do require("src/crusade/Campaign").addUnit(p.id, { name = "Line Squad", pointsCost = 100 }) end
+menu("Record battle", "Bo", "Next", "Whole force", "Bo", "Whole force", "Next") click("Narrative goal met (+5)") shot("e9d-goal-met")
+
+-- Dominatus
+Mock.tabs = {} Driver.boot() Driver.menu(W) click("Start a campaign") Driver.type(W, "_name", "Weekend on Armageddon") click("Dominatus") shot("f0-dominatus-setup")
+click("Next", "Add everyone seated", "Next", "Split evenly") shot("f1-dominatus-teams") click("Next") shot("f2-dominatus-rules") click("Lists") shot("f3-dominatus-lists") click("Upgrade cards (35)", { "Edit", 2 }) shot("f4-dominatus-card-edit") click("Cancel", "Next") shot("f5-dominatus-review")
+click("Create campaign") shot("f6-dominatus-new")
+Driver.boot() Scenario.dominatus()
+Driver.menu(W) shot("g0-dominatus-dashboard") click("Location") shot("g1-dominatus-location") click("Agendas") shot("g2-dominatus-agendas") click("Alliances") shot("g3-dominatus-alliances")
+menu("Cards") shot("g4-dominatus-cards")
+do local d = require("src/crusade/Dominatus").waiting()[1] menu("Cards", d.name) shot("g5-dominatus-relic") end
+menu("Cards", "Add a card") shot("g6-dominatus-add-card")
+menu("Forces") shot("g7-dominatus-forces") click("♦ Warlord Prime") shot("g8-dominatus-unit") menu("Forces", "Add unit") shot("g9-dominatus-unit-form")
+menu("Record battle", "Bo", "Next", "Whole force", "Bo", "Whole force", "Next", "Ana") Driver.type(W, "vp_", "72") shot("h0-dominatus-results") click("None attempted", { "+", 1 }, { "None", 1 }) shot("h1-dominatus-results-filled")
+click("Next") shot("h2-dominatus-draw") click("Draw") shot("h3-dominatus-drawn") click({ "›", 1 }) click("Draw") click({ "›", 2 }) shot("h4-dominatus-chosen") click("Next") shot("h5-dominatus-confirm") click("Save battle") shot("h6-dominatus-detail")
+for _, p in ipairs(require("src/crusade/Dominatus").waiting()) do require("src/crusade/Dominatus").takeRelic(p.id, p.relicDraw.options[1]) end
+menu("Close phase 2") shot("i0-dominatus-close") click({ "Close phase 2", 1 }) shot("i1-dominatus-close-confirm") click("Close phase") shot("i2-dominatus-after")
+menu("Statistics") shot("i3-dominatus-stats") click("Phases") shot("i4-dominatus-phases") click("Over time") shot("i5-dominatus-time") click("Top units") shot("i6-dominatus-units")
+menu("Close phase 3", { "Give", 1 }) shot("i7-dominatus-last") click("Close and finish", "Close phase") shot("i8-dominatus-finished")
 
 Mock.seat({ { color = "White", steam_name = "Ana", host = true } })
 Driver.boot() require("src/crusade/Campaign").create({ name = "Quiet Beginnings", rules = require("src/rules/Ruleset").create("core11") })

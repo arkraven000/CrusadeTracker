@@ -1,10 +1,11 @@
 # Crusade Campaign Tracker for Tabletop Simulator
 
 Track a Warhammer 40,000 Crusade campaign inside Tabletop Simulator: rosters,
-experience, honours, scars, requisitions, battles, teams and a hex map. The
-campaign is saved with the table, so statistics build up from session to session.
+experience, honours, scars, requisitions, battles, teams and a hex map. Dominatus
+campaigns, with their cards and locations, are a mode of their own. The campaign is
+saved with the table, so statistics build up from session to session.
 
-Version 2.1.0, for 11th Edition Crusade, with editable rules.
+Version 2.2.0, for 11th Edition Crusade and Dominatus, with editable rules.
 
 ![Dashboard](docs/images/dashboard.png)
 
@@ -31,11 +32,14 @@ Click the gold **CRUSADE** tab at the right edge of the screen, or type
 
 ## What it does
 
-- **Eight starting points**: 11th Edition Crusade, a team campaign in the style of
-  Play On Tabletop's Crusade show, a blank custom campaign, Tyrannic War, Pariah
-  Nexus, Nachmund Gauntlet, Armageddon and 10th Edition.
+- **Two kinds of campaign**: Crusade, and Dominatus (alliances, locations, agendas, upgrade cards and
+  Narrative Points instead of XP).
+- **Ten starting points for Crusade**: 11th Edition Crusade, three for the seasons of Play On Tabletop's
+  Crusade show, a blank custom campaign, Tyrannic War, Pariah Nexus, Nachmund Gauntlet, Armageddon and 10th Edition.
+- **Phases**: campaigns such as Pariah Nexus and Armageddon score each phase by itself.
 - **Custom rules**: change XP, ranks, RP, requisition prices, honours, scars, scoring and rounds; add your own
-  resources, upgrades, traits, relics, scars, tallies and stances; save the set for reuse.
+  resources, upgrades, traits, relics, scars, tallies and stances; save the set for reuse, or load a
+  [rules file](docs/RULES_PACKS.md).
 - **List import**: New Recruit JSON, or plain text from New Recruit or the Warhammer 40,000 app.
 - **Battle recording**: armies, victory points, kills, Marked for Greatness, Out of Action
   tests and rewards in five steps, with undo and correct.
@@ -46,12 +50,12 @@ Click the gold **CRUSADE** tab at the right edge of the screen, or type
 - **Safety**: backups in the notebook after every battle, export and import, and an optional
   lock so players can change only their own force.
 
-### About the Play On preset
+### About the Play On presets
 
-It copies the *format* seen in the show: three teams, army tokens on a map that decide
-the matchups, and a roundtable between rounds. Play On Tabletop's written campaign rules
-were not available when it was made, so its scoring numbers are suggestions, not theirs.
-Change them under Rules. This project is not affiliated with Play On Tabletop.
+Play On Tabletop played season 1 with the Pariah Nexus book and season 2 with the Armageddon book, so those presets use
+the scoring of those books. The written rules of season 3, Ullanor's Shadow, were not available when this was made. Its
+preset copies the format (three teams, a map that decides the matchups) and **its scoring is a stand-in**, not theirs.
+When you have the rules, [add them](docs/RULES_PACKS.md). This project is not affiliated with Play On Tabletop.
 
 ## Development
 

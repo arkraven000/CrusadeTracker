@@ -362,6 +362,7 @@ test("a stored version 2 campaign loads and draws on every screen", function()
 end)
 
 require("tests/rules")({ test = test, eq = eq, domain = domain, duel = duel, Mock = Mock })
+require("tests/modes")({ test = test, eq = eq, domain = domain, duel = duel, Mock = Mock, Driver = Driver, Scenario = Scenario, quiet = quiet })
 require("tests/window")({ test = test, eq = eq, quiet = quiet, Mock = Mock, Driver = Driver, Scenario = Scenario })
 
 -- Import ----------------------------------------------------------------------
@@ -397,7 +398,7 @@ test("a whole campaign played through the interface", function()
     Driver.menu("White")
     Driver.click("White", "Start a campaign") Driver.click("White", "Next")
     assert(Driver.has("White", "Name the campaign first"))
-    Driver.type("White", "_name", "Night <Watch>") Driver.click("White", "Play On Style Team Crusade") Driver.click("White", "Next")
+    Driver.type("White", "_name", "Night <Watch>") Driver.click("White", "Play On S3: Ullanor's Shadow") Driver.click("White", "Next")
     Driver.click("White", "Add everyone seated") Driver.click("White", "Next")
     Driver.click("White", "Split evenly") Driver.click("White", "Next")
     Driver.click("White", "Campaign") Driver.click("White", "Next") Driver.click("White", "Create campaign")

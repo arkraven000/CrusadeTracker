@@ -13,6 +13,8 @@ local Requisitions = require("src/crusade/Requisitions")
 local Battle = require("src/crusade/Battle")
 local Map = require("src/crusade/Map")
 local Stats = require("src/crusade/Stats")
+local Dominatus = require("src/crusade/Dominatus")
+local Phases = require("src/crusade/Phases")
 
 local C = Kit.COLOR
 
@@ -179,10 +181,11 @@ function tabs.teams(ctx)
     end, { w = 200, style = renaming and "primary" or "normal", disabled = not organise or (not renaming and #teams >= 6) }) }, { h = 34 })
     local points = {}
     for _, row in ipairs(Stats.teamStandings()) do points[row.team.id] = row.points end
+    local dominatus, scores = Dominatus.active(), Phases.scored() and Stats.scores()
     for _, t in ipairs(teams) do -- in a fixed order: by points, rows would change places under the mouse
-        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(t.name, 26) .. ": " .. Kit.count(points[t.id], "point"), { bold = true }),
-            Kit.text("Team bonus", { w = 90, size = 14, color = C.muted, align = "Right" }),
-            ctx:stepper(t.campaignPoints, function(d) Campaign.correctTeamPoints(t.id, d) end, { min = 0, w = 126, disabled = not organise }),
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Kit.clip(t.name, 26) .. ": " .. (dominatus and Kit.count(scores[t.id], "Narrative Point") or Kit.count(points[t.id], "point") .. (scores and ", score " .. scores[t.id] or "")), { bold = true }),
+            dominatus and Kit.space({ w = 1 }) or Kit.text("Team bonus", { w = 90, size = 14, color = C.muted, align = "Right" }),
+            dominatus and Kit.space({ w = 1 }) or ctx:stepper(t.campaignPoints, function(d) Campaign.correctTeamPoints(t.id, d) end, { min = 0, w = 126, disabled = not organise }),
             ctx:button("Rename", function() ctx.view.form = { renaming = t.id, team = t.name } end, { w = 84, disabled = not organise }),
             ctx:button("Remove", function() ctx:confirm("Remove the team " .. t.name .. "? Its players stay in the campaign.", "Remove team", function() Campaign.removeTeam(t.id) end) end, { w = 84, disabled = not organise }) },
             { h = 38, pad = "12 8 2 2", color = C.card })
@@ -203,6 +206,43 @@ function tabs.teams(ctx)
             end
             nodes[#nodes + 1] = Kit.row(cells, { h = 34, spacing = 10 })
         end
+    end
+    return nodes
+end
+
+--- Dominatus: the location of this phase and what it does
+function tabs.location(ctx)
+    local organise, now, nodes = ctx:canOrganise(), Dominatus.location(), {}
+    nodes[1] = Kit.row({ Kit.heading(now and now.name or "No location yet"), ctx:button(now and "Draw another" or "Draw a location", function()
+        if not now then return ctx:report(Dominatus.setLocation(nil)) end
+        ctx:confirm("Replace " .. now.name .. " by a random location?", "Draw another", function() ctx:report(Dominatus.setLocation(nil)) end)
+    end, { w = 160, style = now and "normal" or "primary", disabled = not organise }) }, { h = 34 })
+    if now then
+        nodes[2] = Kit.card({ Kit.text("Location bonus", { bold = true, h = 20 }), Kit.text(now.bonus or "", { top = true, h = 40, size = 14 }),
+            Kit.text("War zone rules in every battle this phase (in short; the card has the exact wording)", { bold = true, h = 20 }), Kit.text(now.description or "", { top = true, h = 60, size = 14 }) }, { spacing = 4 })
+    end
+    nodes[#nodes + 1] = Kit.text("Or choose the card you drew:", { color = C.muted })
+    local items, pager = ctx:page(Dominatus.locations(), 5, "locations")
+    for _, l in ipairs(items) do
+        nodes[#nodes + 1] = Kit.row({ Kit.column({ Kit.text(l.name, { bold = true, h = 20 }), Kit.text(Kit.clip(l.bonus or "", 100), { size = 13, h = 18, color = C.muted }) }, { spacing = 2 }),
+            ctx:button(l == now and "Chosen" or "Choose", function() ctx:report(Dominatus.setLocation(l.name)) end, { w = 90, style = l == now and "active" or "normal", disabled = not organise }) }, { h = 50, pad = "12 8 5 5", color = C.card })
+    end
+    nodes[#nodes + 1] = pager
+    return nodes
+end
+
+--- Dominatus: what each alliance can attempt, and the locations taken
+function tabs.agendas(ctx)
+    local c, nodes = Store.campaign, { Kit.text("The two Force Dispositions decide which of these a player attempts: see the Briefing card.", { color = C.muted }) }
+    for i, t in ipairs(Campaign.teams()) do
+        local names, held = {}, {}
+        for _, a in ipairs(c.ruleset.agendas) do
+            if ((a.team or 0) == 0 or a.team == i) and ((a.phase or 0) == 0 or a.phase == c.currentPhase) then names[#names + 1] = a.name end
+        end
+        for _, l in ipairs(Dominatus.held(t.id)) do held[#held + 1] = l.name end
+        nodes[#nodes + 1] = Kit.card({ Kit.text(t.name, { bold = true, size = 17, h = 24 }),
+            Kit.text("Agendas: " .. (#names > 0 and Kit.clip(table.concat(names, ", "), 110) or "none in this phase"), { size = 14, h = 20 }),
+            Kit.text("Locations held: " .. (#held > 0 and Kit.clip(table.concat(held, ", "), 90) or "none"), { size = 14, h = 20, color = C.muted }) }, { spacing = 3 })
     end
     return nodes
 end
@@ -246,15 +286,16 @@ App.register("campaign", {
     build = function(ctx)
         local c, v = Store.campaign, ctx.view
         local r = c.ruleset
-        local options = { { "players", "Points and resources" }, { "teams", "Teams" } }
-        if #r.stances > 0 then options[#options + 1] = { "stances", "Stances" } end
-        if r.useSites == 1 or #c.sites > 0 then options[#options + 1] = { "sites", "Sites" } end
-        local tab = "players"
+        local scored, dominatus = Phases.scored(), Dominatus.active()
+        local options = dominatus and { { "location", "Location" }, { "agendas", "Agendas" }, { "teams", "Alliances" } } or { { "players", "Points and resources" }, { "teams", "Teams" } }
+        if #r.stances > 0 and not dominatus then options[#options + 1] = { "stances", "Stances" } end
+        if (r.useSites == 1 or #c.sites > 0) and not dominatus then options[#options + 1] = { "sites", "Sites" } end
+        local tab = options[1][1]
         for _, o in ipairs(options) do if o[1] == v.campaignTab then tab = o[1] end end
         local nodes = {
-            Kit.row({ Kit.heading("Round " .. c.currentPhase .. (r.phases > 0 and " of " .. r.phases or "")),
-                ctx:stepper(c.currentPhase, function(d) Campaign.setPhase(c.currentPhase + d) end, { min = 1, max = r.phases > 0 and r.phases or nil, w = 140, disabled = not ctx:canOrganise() }),
-                r.phases == 0 and not c.finished and ctx:button("Finish campaign", function()
+            Kit.row({ Kit.heading(Ruleset.phaseWord(r) .. " " .. c.currentPhase .. (r.phases > 0 and " of " .. r.phases or "")),
+                scored and ctx:button("Close phase " .. c.currentPhase, function() ctx:go("phase") end, { w = 150, disabled = not ctx:canOrganise() or c.finished ~= nil }) or ctx:stepper(c.currentPhase, function(d) Campaign.setPhase(c.currentPhase + d) end, { min = 1, max = r.phases > 0 and r.phases or nil, w = 140, disabled = not ctx:canOrganise() }),
+                r.phases == 0 and not c.finished and not scored and ctx:button("Finish campaign", function()
                     ctx:confirm("Finish the campaign? " .. Stats.leader() .. ".", "Finish", function() Campaign.finish(Stats.leader()) end)
                 end, { w = 150, disabled = not ctx:canOrganise() or #c.battles == 0 }) or Kit.space({ w = 1 }) }, { h = 36 }),
             c.description ~= "" and Kit.text(Kit.clip(c.description, 140), { color = C.muted, size = 14, h = 36 }) or nil,

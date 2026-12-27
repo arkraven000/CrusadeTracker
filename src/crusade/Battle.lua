@@ -13,6 +13,8 @@ local Progression = require("src/crusade/Progression")
 local Map = require("src/crusade/Map")
 local Library = require("src/rules/Library")
 local Validator = require("src/crusade/Validator")
+local Ruleset = require("src/rules/Ruleset")
+local Dominatus = require("src/crusade/Dominatus")
 
 local Battle = {}
 
@@ -52,7 +54,7 @@ end
 --- Forget everything recorded for a unit
 function Battle.clearUnit(draft, unitId)
     draft.kills[unitId], draft.destroyed[unitId], draft.marked[unitId] = nil, nil, nil
-    draft.bonusXP[unitId], draft.outOfAction[unitId] = nil, nil
+    draft.bonusXP[unitId], draft.outOfAction[unitId], draft.upgrades[unitId] = nil, nil, nil
 end
 
 --- Add or remove a unit from a player's Crusade army
@@ -62,6 +64,35 @@ function Battle.toggleUnit(draft, playerId, unitId)
         Battle.clearUnit(draft, unitId)
     else
         table.insert(p.units, unitId)
+    end
+end
+
+-- A closed phase has given out its points, so its battles cannot change any more.
+local function isClosed(phase)
+    if not Ruleset.scoresPhases(Store.campaign.ruleset) then return false end
+    for _, e in ipairs(Store.campaign.phaseResults) do if e.phase == phase then return true end end
+    return false
+end
+
+-- Drop agendas, drawn cards and upgrades that no longer fit what else was entered.
+local function pruneCards(draft)
+    if not Dominatus.active() then return end
+    local results = Battle.results(draft)
+    local phase = draft.phase or Store.campaign.currentPhase
+    for _, p in ipairs(draft.participants) do
+        if p.agenda and not Library.find(Dominatus.agendas(p.playerId, phase), p.agenda) then p.agenda = nil end
+        if not p.agenda then p.agendaGained = nil end
+        local due = Dominatus.spoils(draft, p, results[p.playerId])
+        if p.drawFor ~= (due and due.key) then p.drawFor, p.drawn, p.card = due and due.key or nil, nil, nil end
+        if p.card and not Library.find(due.cards, p.card) then p.card, p.drawn = nil, nil end
+        local used = 0
+        for _, id in ipairs(p.units) do
+            local name = draft.upgrades[id]
+            if name then
+                used = used + 1
+                if used > Dominatus.upgradeLimit() or not Library.find(Store.campaign.players[p.playerId].cards, name) then draft.upgrades[id] = nil end
+            end
+        end
     end
 end
 
@@ -93,6 +124,46 @@ function Battle.prune(draft)
             end
         end
     end
+    if isClosed(draft.phase) then draft.phase = nil end
+    if #draft.participants > 0 then pruneCards(draft) end
+end
+
+--- Dominatus: upgrade cards a participant brings
+-- @return number, table How many are in use, and card name -> unit id
+function Battle.upgradesUsed(draft, participant)
+    local count, users = 0, {}
+    for _, id in ipairs(participant.units) do
+        if draft.upgrades[id] then count, users[draft.upgrades[id]] = count + 1, id end
+    end
+    return count, users
+end
+
+--- Dominatus: give a unit the next card nobody else in the army has (after the last one: none)
+-- @return boolean, string
+function Battle.cycleUpgrade(draft, participant, unitId)
+    local player = Store.campaign.players[participant.playerId]
+    local now, count, users = draft.upgrades[unitId], Battle.upgradesUsed(draft, participant)
+    if not now and count >= Dominatus.upgradeLimit() then return false, "An army can use " .. Dominatus.upgradeLimit() .. " upgrade cards in this battle." end
+    local at = 0
+    for i, card in ipairs(player.cards) do if card.name == now then at = i end end
+    for i = at + 1, #player.cards do
+        if not users[player.cards[i].name] then
+            draft.upgrades[unitId] = player.cards[i].name
+            return true
+        end
+    end
+    draft.upgrades[unitId] = nil
+    if not now then return false, player.name .. " has no upgrade card left to give." end
+    return true
+end
+
+--- Dominatus: draw the cards a player may choose from after this battle
+function Battle.drawSpoils(draft, participant)
+    pruneCards(draft)
+    local due = Dominatus.spoils(draft, participant, Battle.result(draft, participant))
+    if not due then return end
+    participant.drawn = Dominatus.draw(due.cards, due.count)
+    participant.card = #participant.drawn == 1 and participant.drawn[1] or nil
 end
 
 --- Has anything been entered that would hurt to lose?
@@ -209,6 +280,7 @@ end
 -- @return table Array of units
 function Battle.unitsToTest(draft)
     local list = {}
+    if Dominatus.active() then return list end
     for _, p in ipairs(draft.participants) do
         for _, id in ipairs(p.units) do
             local u = Store.campaign.units[id]
@@ -301,7 +373,7 @@ function Battle.validate(draft, step)
     if step >= 2 then
         for _, p in ipairs(draft.participants) do
             if not c.players[p.playerId] then return false, "A player in this battle no longer exists. Start again." end
-            if #p.units == 0 then return false, c.players[p.playerId].name .. " has no units in the battle." end
+            if #p.units == 0 and not Dominatus.active() then return false, c.players[p.playerId].name .. " has no units in the battle." end
             for _, id in ipairs(p.units) do
                 local u = c.units[id]
                 if not u or u.isFallen or u.ownerId ~= p.playerId then return false, "A unit in this battle no longer exists. Start again." end
@@ -311,6 +383,12 @@ function Battle.validate(draft, step)
     if step >= 3 then
         local _, problem = Battle.results(draft)
         if problem then return false, problem end
+    end
+    if step >= 4 and Dominatus.active() then
+        local results = Battle.results(draft)
+        for _, p in ipairs(draft.participants) do
+            if Dominatus.spoils(draft, p, results[p.playerId]) and not p.card then return false, c.players[p.playerId].name .. " still has a card to choose." end
+        end
     end
     if step >= 4 then
         for _, u in ipairs(Battle.unitsToTest(draft)) do
@@ -365,9 +443,14 @@ function Battle.rewards(draft, participant)
         if gain ~= 0 then resources[r.name] = gain end
     end
     local due = rules.rpPerBattle + (won and rules.rpWin or 0) - owed.rp
+    local points = ({ win = rules.pointsWin, loss = rules.pointsLoss, draw = rules.pointsDraw })[result]
+    if draft.size == "Incursion" and won then points = math.max(0, points - rules.pointsIncursion) end
+    if draft.size == "Onslaught" then points = points + rules.pointsOnslaught end
+    if participant.goalMet then points = points + rules.pointsGoal end
     return { result = result, resources = resources,
              rp = Campaign.rpRoom(participant.playerId, due), overCap = math.max(0, due - Campaign.rpRoom(participant.playerId, due)),
-             campaignPoints = math.max(({ win = rules.pointsWin, loss = rules.pointsLoss, draw = rules.pointsDraw })[result] - owed.campaignPoints, -player.campaignPoints) }
+             campaignPoints = math.max(points - owed.campaignPoints, -player.campaignPoints),
+             agendas = Dominatus.active() and participant.agenda and participant.agendaGained or 0 }
 end
 
 --- What becomes of a destroyed unit
@@ -440,6 +523,7 @@ function Battle.commit(draft)
             u.combatTallies.battlesParticipated = u.combatTallies.battlesParticipated + 1
             u.combatTallies.unitsDestroyed = u.combatTallies.unitsDestroyed + kills
             if kills > 0 then record.kills[id] = kills end
+            record.upgrades[id] = draft.upgrades[id]
             if draft.marked[id] then record.marked[id] = true end
             local applied, ranks = Progression.addXP(u, entry.xp[id], rules)
             record.xp[id] = applied
@@ -474,10 +558,21 @@ function Battle.commit(draft)
         change.rp = Campaign.addRP(player.id, gains.rp)
         Campaign.addCampaignPoints(player.id, gains.campaignPoints)
         for name, gain in pairs(gains.resources) do change.resources[name] = Campaign.addResource(player.id, name, gain) end
+        local card = nil
+        if Dominatus.active() then
+            change.agendas = Dominatus.addAgendas(player.id, gains.agendas)
+            card = p.card and Dominatus.addCard(player.id, p.card)
+            if card then
+                change.card = card.id
+                -- Correcting an older entry must not move its card to a later phase.
+                if card.phase == c.currentPhase then card.phase = record.phase end
+                card.gained = record.phase
+            end
+        end
         undo.players[player.id] = change
         table.insert(record.participants, { playerId = player.id, name = player.name, color = player.color, faction = player.faction, team = teams and player.allianceId or nil,
             result = gains.result, victoryPoints = p.victoryPoints, units = Utils.deepCopy(p.units), agendas = Utils.trim(p.agendas),
-            rp = change.rp, campaignPoints = change.campaignPoints })
+            rp = change.rp, campaignPoints = change.campaignPoints, goalMet = p.goalMet, agenda = p.agenda, agendaGained = change.agendas, card = card and card.name })
     end
 
     if captor then
@@ -537,6 +632,7 @@ function Battle.undoLast(battleId)
     local record = c.battles[#c.battles]
     if not record or not Battle.canUndo(record) then return false, "There is no battle to undo." end
     if battleId and record.id ~= battleId then return false, "That battle is no longer the latest. Nothing was undone." end
+    if isClosed(record.phase) then return false, "Phase " .. record.phase .. " is closed. Reopen it on the dashboard first." end
     local undo, short, owed, before = record.undo, {}, {}, {}
     for _, issue in ipairs(Validator.check()) do before[issue] = true end
     for id, change in pairs(undo.units) do
@@ -561,6 +657,8 @@ function Battle.undoLast(battleId)
             local tally = ({ win = "victories", loss = "losses", draw = "draws" })[change.result]
             p[tally] = math.max(0, p[tally] - 1)
             local points = p.campaignPoints
+            if change.card then Dominatus.removeCard(id, change.card) end
+            if change.agendas then Dominatus.addAgendas(id, -change.agendas) end
             local rest = { rp = change.rp + Campaign.addRP(id, -change.rp), resources = {} }
             local spent = rest.rp > 0
             rest.rp = rest.rp + (change.overCap or 0) -- lost to the cap: correcting the battle does not bring it back

@@ -13,6 +13,7 @@ local Campaign = require("src/crusade/Campaign")
 local Stats = require("src/crusade/Stats")
 local RosterImport = require("src/import/RosterImport")
 local Vault = require("src/persistence/Vault")
+local Dominatus = require("src/crusade/Dominatus")
 
 local C = Kit.COLOR
 local RESULT_COLOR = { win = C.good, loss = C.bad, draw = C.muted }
@@ -28,7 +29,7 @@ local function tags(u)
     if u.isBattleline then t[#t + 1] = "BATTLELINE" end
     if u.isTitanic then t[#t + 1] = "TITANIC" end
     if u.hasLegendaryVeterans then t[#t + 1] = "LEGENDARY VETERANS" end
-    if not u.canGainXP then t[#t + 1] = "NO XP" end
+    if not u.canGainXP and not Dominatus.active() then t[#t + 1] = "NO XP" end
     return table.concat(t, " · ")
 end
 
@@ -37,7 +38,7 @@ App.register("forces", {
     build = function(ctx)
         local p = ctx:selectedPlayer()
         if not p then return noPlayers(ctx) end
-        local rules, edit = Store.campaign.ruleset, ctx:canEdit(p.id)
+        local rules, edit, dominatus = Store.campaign.ruleset, ctx:canEdit(p.id), Dominatus.active()
         local used, roster = Campaign.supplyUsed(p.id), Campaign.roster(p.id)
         local fallen = Campaign.fallen(p.id)
         local subtitle = {}
@@ -46,7 +47,11 @@ App.register("forces", {
         if team then subtitle[#subtitle + 1] = team.name end
         local nodes = {
             ctx:playerTabs(p.id, function(id) ctx.view.playerId, ctx.view.pages = id, {} end),
-            Kit.card({
+            dominatus and Kit.card({
+                Kit.row({ Kit.seat(p, { size = 19, flex = 2, text = Kit.clip(p.name, 24) }), Kit.text(Kit.count(#roster, "unit") .. ", " .. used .. " pts", { w = 170, align = "Right" }),
+                    Kit.text(p.victories .. "W " .. p.draws .. "D " .. p.losses .. "L", { w = 110, align = "Right" }) }, { h = 34 }),
+                Kit.text(#subtitle > 0 and Kit.clip(table.concat(subtitle, " · "), 90) or "No faction set", { color = C.muted, size = 14, h = 20 }),
+            }, { spacing = 4 }) or Kit.card({
                 Kit.row({ Kit.seat(p, { size = 19, flex = 2, text = Kit.clip(p.name, 24) }),
                     Kit.text("Requisition", { w = 86, color = C.muted, align = "Right" }),
                     ctx:stepper(p.requisitionPoints, function(d) Campaign.correctRP(p.id, d) end, { min = 0, max = rules.maxRP > 0 and rules.maxRP or nil, w = 130, disabled = not edit }),
@@ -58,7 +63,7 @@ App.register("forces", {
             Kit.row({
                 ctx:button("Add unit", function() ctx:go("unitForm", { playerId = p.id }) end, { style = "primary", disabled = not edit }),
                 ctx:button("Import list", function() Vault.prepareImportTab() ctx:go("import", { playerId = p.id }) end, { disabled = not edit }),
-                ctx:button("Requisitions", function() ctx:go("requisitions") end),
+                dominatus and ctx:button("Cards (" .. #p.cards .. ")", function() ctx:go("cards") end) or ctx:button("Requisitions", function() ctx:go("requisitions") end),
                 ctx:button("Edit force", function() ctx:go("playerForm", { playerId = p.id }) end, { disabled = not edit }),
                 ctx:button(ctx.view.showFallen and "Show active" or "Left the force (" .. #fallen .. ")", function() ctx.view.showFallen = not ctx.view.showFallen ctx.view.pages = {} end,
                     { disabled = #fallen == 0 and not ctx.view.showFallen }),
@@ -70,10 +75,19 @@ App.register("forces", {
             return nodes
         end
         local head = Kit.header({ { "Unit" }, { "Pts", 50, "Center" }, { "Rank", 116, "Center" }, { "XP", 40, "Center" }, { "Crusade", 54, "Center" }, { "Kills", 44, "Center" }, { "Honours", 62, "Center" }, { "Scars", 46, "Center" } })
+        if dominatus then head = Kit.header({ { "Unit" }, { "Pts", 60, "Center" }, { "Battles", 70, "Center" }, { "Kills", 60, "Center" }, { "Destroyed", 80, "Center" } }) end
         head.attributes.padding = "10 10 0 0"
         nodes[#nodes + 1] = head
         local items, pager = ctx:page(list, 10, "roster")
-        for _, u in ipairs(items) do
+        for _, u in ipairs(dominatus and items or {}) do
+            local t = u.combatTallies
+            nodes[#nodes + 1] = Kit.row({
+                ctx:button((u.isCharacter and "♦ " or "") .. Kit.clip(u.name, 44), function() ctx:go("unit", { unitId = u.id }) end, { style = "link", align = "Left", bold = true }),
+                Kit.text(u.pointsCost, { w = 60, align = "Center" }), Kit.text(t.battlesParticipated, { w = 70, align = "Center" }),
+                Kit.text(t.unitsDestroyed, { w = 60, align = "Center" }), Kit.text(t.timesDestroyed, { w = 80, align = "Center" }),
+            }, { h = 34, pad = "10 10 2 2", color = C.card })
+        end
+        for _, u in ipairs(dominatus and {} or items) do
             local honours = #u.battleHonours
             nodes[#nodes + 1] = Kit.row({
                 ctx:button((u.isCharacter and "♦ " or "") .. Kit.clip(u.name, 34), function() ctx:go("unit", { unitId = u.id }) end, { style = "link", align = "Left", bold = true }),
@@ -118,9 +132,9 @@ local function historyTab(ctx, u)
             ctx:button("Battle " .. (r.battle.number or "?"), function() ctx:go("battleDetail", { battleId = r.battle.id }) end, { w = 86, h = 26, size = 13 }),
             Kit.text(r.result:sub(1, 1):upper() .. r.result:sub(2), { w = 44, color = RESULT_COLOR[r.result], bold = true, size = 14 }),
             Kit.text("vs " .. Kit.clip(table.concat(foes, ", "), 26), { size = 14 }),
-            Kit.text("+" .. r.xp .. " XP", { w = 56, size = 14 }),
+            Dominatus.active() and Kit.text(r.upgrade or "", { w = 170, size = 13, color = C.gold }) or Kit.text("+" .. r.xp .. " XP", { w = 56, size = 14 }),
             Kit.text(Kit.count(r.kills, "kill"), { w = 56, size = 14 }),
-            Kit.text(r.destroyed and Kit.clip(r.outcome and r.outcome ~= "Passed" and r.outcome or "Destroyed", 32) or "Survived", { w = 220, size = 14, color = r.destroyed and C.bad or C.muted }),
+            Kit.text(r.destroyed and Kit.clip(r.outcome and r.outcome ~= "Passed" and r.outcome or "Destroyed", 32) or "Survived", { w = Dominatus.active() and 90 or 220, size = 14, color = r.destroyed and C.bad or C.muted }),
         }, { h = 32, pad = "8 8 3 3", color = C.card })
     end
     nodes[#nodes + 1] = pager
@@ -160,8 +174,8 @@ App.register("unit", {
         if u.isFallen then nodes[#nodes + 1] = Kit.text((u.isRetired and "Retired." or "Permanently destroyed.") .. " The card is kept for the record.", { color = C.bad, bold = true }) end
         nodes[#nodes + 1] = Kit.row({
             ctx:button("Edit card", function() ctx:go("unitForm", { unitId = u.id, playerId = u.ownerId }) end, { disabled = not edit }),
-            ctx:button(ctx.params.history and "Show card" or "History and notes", function() ctx.params.history = not ctx.params.history end),
-            ctx:button("Requisition", function() ctx.view.playerId = u.ownerId ctx:go("requisitions", { unitId = u.id }) end, { disabled = not edit }),
+            not Dominatus.active() and ctx:button(ctx.params.history and "Show card" or "History and notes", function() ctx.params.history = not ctx.params.history end) or Kit.space({ w = 1 }),
+            not Dominatus.active() and ctx:button("Requisition", function() ctx.view.playerId = u.ownerId ctx:go("requisitions", { unitId = u.id }) end, { disabled = not edit }) or Kit.space({ w = 1 }),
             u.isFallen and ctx:button("Return to roster", function() Campaign.returnUnit(u.id) end, { disabled = not ctx:canEdit(u.ownerId) })
                 or ctx:button("Leaves the force", function() ctx:confirm(u.name .. " leaves the roster; its card and history are kept. Did it retire, or was it permanently destroyed?", "Destroyed", function() Campaign.killUnit(u.id) end,
                     { "Retired", function() Campaign.killUnit(u.id, true) end }) end, { disabled = not edit }),
@@ -175,6 +189,13 @@ App.register("unit", {
         local function tally(label, key, custom)
             local value = custom and (t.custom[key] or 0) or t[key]
             return Kit.row({ Kit.text(label, { size = 14 }), ctx:stepper(value, function(d) ctx:notify(Campaign.adjustTally(u.id, key, d, custom), true) end, { min = 0, w = 116, h = 28, bw = 30, disabled = not edit }) }, { h = 28 })
+        end
+        if Dominatus.active() then
+            local rows = { Kit.heading("Record"), tally("Battles", "battlesParticipated"), tally("Units destroyed", "unitsDestroyed"), tally("Times destroyed", "timesDestroyed") }
+            for i = 1, math.min(6, #rules.unitTallies) do rows[#rows + 1] = tally(Kit.clip(rules.unitTallies[i].name, 40), rules.unitTallies[i].name, true) end
+            nodes[#nodes + 1] = Kit.card(rows, { spacing = 6 })
+            for _, n in ipairs(historyTab(ctx, u)) do nodes[#nodes + 1] = n end
+            return nodes
         end
         local left = {
             Kit.row({ Kit.heading(Progression.rankName(u)), Kit.text("Crusade Points " .. Progression.crusadePoints(u), { w = 160, align = "Right", bold = true }) }, { h = 26 }),
@@ -310,7 +331,7 @@ App.register("unitForm", {
             line("Datasheet", ctx:input("unitType", { placeholder = "e.g. Intercessor Squad", limit = 50 })),
             Kit.row({ Kit.text("Points", { w = 130 }), ctx:input("pointsCost", { number = true, limit = 5, w = 120 }), Kit.text("Models", { w = 90, align = "Right" }), ctx:input("modelCount", { number = true, limit = 3, w = 120 }), Kit.space() }, { h = 36 }),
             Kit.row({ Kit.text("Keywords", { w = 130 }), flag("Character", "isCharacter"), flag("Epic Hero", "isEpicHero"), flag("Battleline", "isBattleline"), flag("Titanic", "isTitanic") }, { h = 36 }),
-            Kit.row({ Kit.text("Experience", { w = 130 }), ctx:check("Can gain XP", f.canGainXP, function() if not f.isEpicHero then f.canGainXP = not f.canGainXP end end, { w = 160, size = 14 }),
+            Dominatus.active() and Kit.space({ h = 1 }) or Kit.row({ Kit.text("Experience", { w = 130 }), ctx:check("Can gain XP", f.canGainXP, function() if not f.isEpicHero then f.canGainXP = not f.canGainXP end end, { w = 160, size = 14 }),
                 Kit.text("Off for Epic Heroes, Fortifications, Swarms and summoned units", { size = 13, color = C.muted }) }, { h = 36 }),
             line("Wargear", ctx:input("equipment", { multiline = true, limit = 400 }), 110),
             line("Notes", ctx:input("notes", { multiline = true, limit = 300 }), 80),
@@ -433,9 +454,10 @@ App.register("import", {
             local total, count = 0, 0
             for i, u in ipairs(f.list.units) do if not f.skip[i] then total, count = total + u.pointsCost, count + 1 end end
             local after = Campaign.supplyUsed(p.id) + total
+            local limit = not Dominatus.active() and p.supplyLimit or math.huge -- no Supply Limit there
             local nodes = { Kit.text((f.list.faction or "Army list") .. (f.list.detachment and " · " .. f.list.detachment or "") .. "  into  " .. p.name .. "'s force", { bold = true }),
                 Kit.text(f.list.plain and "Text lists do not always mark Epic Heroes, Swarms and Fortifications: switch \"Gains XP\" off for them. " .. FREE_ENHANCEMENTS or FREE_ENHANCEMENTS, { h = 36, size = 13, color = C.info, top = true }),
-                Kit.text(count .. " units, " .. total .. " pts. Supply will be " .. after .. " of " .. p.supplyLimit .. (after > p.supplyLimit and ": over the limit." or "."), { color = after > p.supplyLimit and C.bad or C.muted }) }
+                Kit.text(count .. " units, " .. total .. " pts." .. (limit < math.huge and " Supply will be " .. after .. " of " .. limit .. (after > limit and ": over the limit." or ".") or ""), { color = after > limit and C.bad or C.muted }) }
             local items, pager = ctx:page(f.list.units, 10, "import")
             for n, u in ipairs(items) do
                 local i = ((ctx.view.pages.import or 1) - 1) * 10 + n
@@ -460,8 +482,8 @@ App.register("import", {
                     ctx:back()
                     ctx:notify("Added " .. Kit.count(count, "unit") .. " to " .. p.name .. "'s force.", true)
                     end
-                    if after <= p.supplyLimit then return add() end
-                    ctx:confirm("That puts the force " .. (after - p.supplyLimit) .. " pts over its Supply Limit. Add them anyway?", "Add anyway", add)
+                    if after <= limit then return add() end
+                    ctx:confirm("That puts the force " .. (after - limit) .. " pts over its Supply Limit. Add them anyway?", "Add anyway", add)
                 end, { w = 190, style = "primary", bold = true, disabled = count == 0 }) }, { h = 40 })
             return nodes
         end

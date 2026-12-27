@@ -78,22 +78,44 @@ App.register("welcome", {
 
 local function start(form)
     form.step, form.name, form.description, form.players = 1, "", "", {}
-    form.rules, form.presetId, form.editor = Ruleset.create("core11"), "core11", {}
+    form.rules, form.presetId, form.editor, form.mode = Ruleset.create("core11"), "core11", {}, "crusade"
+end
+
+local function choosePreset(form, preset)
+    form.presetId = preset.id
+    form.rules = preset.rules and Utils.deepCopy(preset.rules) or Ruleset.create(preset.id)
+    form.editor = {}
+    for _, q in ipairs(form.players) do if not form.rules.teams[q.team or 0] then q.team = nil end end
+end
+
+-- Dominatus cards belong to an alliance by its number, so they follow when one is removed.
+local function removeTeam(form, i)
+    table.remove(form.rules.teams, i)
+    for _, p in ipairs(form.players) do
+        if p.team == i then p.team = nil elseif p.team and p.team > i then p.team = p.team - 1 end
+    end
+    Ruleset.dropTeam(form.rules, i)
 end
 
 local steps = {}
 
 steps[1] = function(ctx, form)
-    local saved, options = Vault.savedRules(), {}
-    for _, p in ipairs(Ruleset.PRESETS) do options[#options + 1] = p end
-    if saved then
+    local saved, reason = Vault.savedRules()
+    local options = {}
+    for _, p in ipairs(Ruleset.PRESETS) do if Ruleset.applies({ mode = p.mode or "crusade" }, form.mode) then options[#options + 1] = p end end
+    if saved and saved.mode == form.mode then
         options[#options + 1] = { id = "saved", name = "Saved: " .. Kit.clip(saved.name, 24), rules = saved,
             description = "The rules in the notebook tab \"" .. Vault.RULES_TAB .. "\", saved from another campaign." }
     end
     local nodes = {
         Kit.row({ Kit.text("Campaign name", { w = 150 }), ctx:input("name", { placeholder = "e.g. The Vigilus Campaign", limit = 50 }) }, { h = 36 }),
         Kit.row({ Kit.text("Description", { w = 150 }), ctx:input("description", { placeholder = "Optional", limit = 140 }) }, { h = 36 }),
-        Kit.heading("Which Crusade are you playing?"),
+        Kit.row({ Kit.text("Kind of campaign", { w = 150 }), ctx:choice(Ruleset.MODES, form.mode, function(mode)
+            if mode == form.mode then return end
+            form.mode = mode
+            for _, p in ipairs(Ruleset.PRESETS) do if (p.mode or "crusade") == mode then return choosePreset(form, p) end end
+        end) }, { h = 36 }),
+        Kit.heading(form.mode == "dominatus" and "Which Dominatus campaign?" or "Which Crusade are you playing?"),
     }
     local chosen = nil
     for i = 1, #options, 3 do
@@ -104,10 +126,7 @@ steps[1] = function(ctx, form)
                 if p.id == form.presetId then chosen = p end
                 cells[#cells + 1] = ctx:button(p.name, function()
                     if p.id == form.presetId then return end -- keep the numbers already edited
-                    form.presetId = p.id
-                    form.rules = p.rules and Utils.deepCopy(p.rules) or Ruleset.create(p.id)
-                    form.editor = {}
-                    for _, q in ipairs(form.players) do if not form.rules.teams[q.team or 0] then q.team = nil end end
+                    choosePreset(form, p)
                 end, { style = p.id == form.presetId and "active" or "normal", bold = p.id == form.presetId, h = 44 })
             else
                 cells[#cells + 1] = Kit.space()
@@ -115,6 +134,9 @@ steps[1] = function(ctx, form)
         end
         nodes[#nodes + 1] = Kit.row(cells, { h = 44 })
     end
+    -- A rules file someone pasted should not just be missing from the list.
+    if reason and Vault.read(Vault.RULES_TAB) then nodes[#nodes + 1] = Kit.text(Kit.clip("Notebook tab \"" .. Vault.RULES_TAB .. "\": " .. reason, 110), { size = 14, color = Kit.COLOR.gold })
+    elseif saved and saved.mode ~= form.mode then nodes[#nodes + 1] = Kit.text("The rules in the notebook are for the other kind of campaign.", { size = 14, color = Kit.COLOR.muted }) end
     nodes[#nodes + 1] = Kit.card({ Kit.text(chosen and chosen.name or "Your saved rules", { bold = true, size = 17 }), Kit.text(chosen and chosen.description or "Their notebook tab is gone, but the numbers read from it are kept here.", { h = 60, top = true, size = 15 }) }, { h = 106 })
     nodes[#nodes + 1] = Kit.text("Every number can be changed in step 4, and again later.", { color = Kit.COLOR.muted })
     return nodes
@@ -171,12 +193,7 @@ steps[3] = function(ctx, form)
     if #teams == 0 then nodes[2] = Kit.text("No teams: everyone plays for themselves.", { color = Kit.COLOR.muted }) end
     for i in ipairs(teams) do
         nodes[#nodes + 1] = Kit.row({ ctx:input(i, { form = teams, id = "team" .. i, limit = 30 }),
-            ctx:button("Remove", function()
-                table.remove(teams, i)
-                for _, p in ipairs(form.players) do
-                    if p.team == i then p.team = nil elseif p.team and p.team > i then p.team = p.team - 1 end
-                end
-            end, { w = 100 }) }, { h = 36 })
+            ctx:button("Remove", function() removeTeam(form, i) end, { w = 100 }) }, { h = 36 })
     end
     if #teams > 0 and #form.players > 0 then
         nodes[#nodes + 1] = Kit.heading("Who is where")
@@ -212,16 +229,19 @@ steps[5] = function(_, form)
     end
     local lists = {}
     for _, l in ipairs(Ruleset.LISTS) do
-        if #r[l.key] > 0 then lists[#lists + 1] = #r[l.key] .. " " .. l.label:lower() end
+        if #r[l.key] > 0 and Ruleset.applies(l, r.mode) then lists[#lists + 1] = #r[l.key] .. " " .. l.label:lower() end
     end
+    local scoring = Ruleset.scoresPhases(r) and " Each phase is scored by itself." or ""
+    local dominatus = Ruleset.isDominatus(r)
     return { Kit.card({
         Kit.heading(Utils.trim(form.name), { size = 20 }),
         line("Rules", r.name),
         line("Teams", #r.teams > 0 and table.concat(r.teams, ", ") or "None"),
-        line("Starting force", r.startingSupply .. " supply, " .. r.startingRP .. " RP" .. (r.maxRP > 0 and " (cap " .. r.maxRP .. ")" or "")),
-        line("XP", r.xpBattle .. " per battle, " .. r.xpKills .. " per " .. r.killsPerXP .. " kills, " .. r.xpMarked .. " if marked"),
-        line("Campaign points", r.pointsWin .. " win, " .. r.pointsDraw .. " draw, " .. r.pointsLoss .. " loss, " .. r.pointsPerHex .. " per hex"),
-        line("Rounds", r.phases > 0 and r.phases or "Open-ended"),
+        dominatus and line("Battles", r.battlesPerPhase .. " per player in a phase, " .. r.battlesLastPhase .. " in the last") or line("Starting force", r.startingSupply .. " supply, " .. r.startingRP .. " RP" .. (r.maxRP > 0 and " (cap " .. r.maxRP .. ")" or "")),
+        dominatus and line("Cards", "Up to " .. r.upgradesPerBattle .. " upgrade cards an army, " .. r.agendaMax .. " Agenda Achieved cards a player") or line("XP", r.xpBattle .. " per battle, " .. r.xpKills .. " per " .. r.killsPerXP .. " kills, " .. r.xpMarked .. " if marked"),
+        dominatus and line("Narrative Points", r.narrativeControl .. " for the location (" .. r.narrativeControlLast .. " for the last), " .. r.narrativeAscendancy .. " for ascendancy")
+            or line("Campaign points", r.pointsWin .. " win, " .. r.pointsDraw .. " draw, " .. r.pointsLoss .. " loss, " .. r.pointsPerHex .. " per hex" .. (r.pointsGoal > 0 and ", " .. r.pointsGoal .. " for a goal" or "")),
+        line(Ruleset.phaseWord(r) .. "s", (r.phases > 0 and r.phases .. "." or "Open-ended.") .. scoring),
         line("Map", r.map.enabled and r.map.width .. " x " .. r.map.height .. " hexes" or "Off"),
         line("Extra lists", #lists > 0 and table.concat(lists, ", ") or "None"),
         Kit.row({ Kit.text("Players", { w = 200, color = Kit.COLOR.muted, top = true }), Kit.text(#names > 0 and table.concat(names, ", ") or "None yet. Add them from Settings.", { top = true }) }, { h = 64 }),
@@ -239,6 +259,10 @@ local function check(form)
         for i, name in ipairs(form.rules.teams) do
             form.rules.teams[i] = Utils.trim(name)
             if form.rules.teams[i] == "" then return "Name every team, or remove it." end
+        end
+        if Ruleset.isDominatus(form.rules) then
+            if #form.rules.teams < 2 then return "Dominatus needs at least two alliances." end
+            for _, p in ipairs(form.players) do if not p.team then return "Put " .. Utils.trim(p.name) .. " in an alliance." end end
         end
     end
     if form.step == 4 and form.editor.entry then return "Save or cancel the entry you are editing first." end

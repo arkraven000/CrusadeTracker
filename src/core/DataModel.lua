@@ -25,6 +25,8 @@ function DataModel.createCampaign(name, rules)
         createdDate = os.time(),
         ruleset = rules,
         currentPhase = 1,
+        phaseResults = {}, -- array of closed phases (see Phases.close), oldest first
+        location = nil,  -- Dominatus: name of the location fought over in this phase
         players = {},    -- keyed by player id
         alliances = {},  -- keyed by alliance id (teams)
         units = {},      -- keyed by unit id (includes fallen units)
@@ -58,6 +60,9 @@ function DataModel.createPlayer(data, rules)
         resources = {},      -- keyed by resource name
         upgrades = {},       -- array of { name, cost, currency }
         stance = nil,
+        cards = {},          -- Dominatus: upgrade cards, array of { id, name, kind, description, phase, gained }
+        agendaCards = 0,     -- Dominatus: Agenda Achieved cards in this phase
+        relicDraw = nil,     -- Dominatus: { phase, options } to choose a Relic from
         mapHex = nil,        -- "column,row" of the army token
         movedRound = nil,    -- round in which the army last moved
         orderOfBattle = {},  -- array of unit ids
@@ -118,14 +123,14 @@ end
 -- @return table Draft
 function DataModel.createDraft()
     return { step = 1, size = "Strike Force", mission = "", notes = "", participants = {},
-             kills = {}, destroyed = {}, marked = {}, bonusXP = {}, outOfAction = {} }
+             kills = {}, destroyed = {}, marked = {}, bonusXP = {}, outOfAction = {}, upgrades = {} }
 end
 
 --- Create an empty battle record. Also fills gaps in records from older saves.
 -- @return table Battle
 function DataModel.createBattle()
     return { size = "", mission = "", notes = "", phase = 1, participants = {}, kills = {}, destroyed = {}, marked = {},
-             xp = {}, outOfAction = {}, unitNames = {} }
+             xp = {}, outOfAction = {}, unitNames = {}, upgrades = {} }
 end
 
 return DataModel

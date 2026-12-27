@@ -12,12 +12,23 @@ local Map = require("src/crusade/Map")
 
 local RulesEditor = {}
 
-local GROUPS = { "Force", "Experience", "Ranks", "Casualties", "Requisitions", "Campaign", "Lists" }
+local GROUPS = { "Force", "Experience", "Ranks", "Casualties", "Requisitions", "Dominatus", "Campaign", "Scoring", "Lists", "Notes" }
+
+-- Groups that hold something in this kind of campaign.
+local function groups(rules)
+    local list = {}
+    for _, g in ipairs(GROUPS) do
+        local used = g == "Lists" or g == "Notes"
+        for _, f in ipairs(Ruleset.FIELDS) do used = used or (f.group == g and Ruleset.applies(f, rules.mode)) end
+        if used then list[#list + 1] = g end
+    end
+    return list
+end
 
 local function fields(ctx, rules, group, setField, readOnly)
     local nodes = {}
     for _, f in ipairs(Ruleset.FIELDS) do
-        if f.group == group then
+        if f.group == group and Ruleset.applies(f, rules.mode) then
             local value, control = rules[f.key], nil
             local function change(new)
                 local ok, reason = setField(f.key, new)
@@ -36,12 +47,12 @@ local function fields(ctx, rules, group, setField, readOnly)
 end
 
 local function listEditor(ctx, rules, state, changed, readOnly)
-    local def = nil
-    for _, l in ipairs(Ruleset.LISTS) do
-        if l.key == (state.list or "resources") then def = l end
-    end
+    local def, lists = nil, {}
+    for _, l in ipairs(Ruleset.LISTS) do if Ruleset.applies(l, rules.mode) then lists[#lists + 1] = l end end
+    for _, l in ipairs(lists) do if l.key == state.list then def = l end end
+    def = def or lists[1]
     local tabs, nodes = { {}, {} }, {}
-    for i, l in ipairs(Ruleset.LISTS) do
+    for i, l in ipairs(lists) do
         local row = tabs[i <= 4 and 1 or 2]
         row[#row + 1] = ctx:button(l.label .. " (" .. #rules[l.key] .. ")", function()
             state.list, state.index, state.entry = l.key, nil, nil
@@ -63,7 +74,7 @@ local function listEditor(ctx, rules, state, changed, readOnly)
                     Kit.text(options[at], { align = "Center", bold = true, w = 240 }), ctx:button(">", function() state.entry[f.key] = options[at % #options + 1] end, { w = 36, disabled = #options < 2 }), Kit.space() }, { h = 34 })
             end
             rows[#rows + 1] = Kit.row({ Kit.text(f.label, { w = 160 }),
-                field or ctx:input(f.key, { form = state.entry, id = "rule_" .. def.key .. "_" .. f.key, number = f.number, limit = f.key == "description" and 200 or 60 }) }, { h = 34 })
+                field or ctx:input(f.key, { form = state.entry, id = "rule_" .. def.key .. "_" .. f.key, number = f.number, limit = (f.key == "description" or f.key == "bonus") and 200 or 60 }) }, { h = 34 })
         end
         rows[#rows + 1] = Kit.row({ Kit.space(),
             ctx:button("Cancel", function() state.entry, state.index = nil, nil end, { w = 120 }),
@@ -99,7 +110,8 @@ local function listEditor(ctx, rules, state, changed, readOnly)
         return nodes
     end
 
-    local hint = ({ traits = "Added to the generic traits.", relics = "Added to the generic relics.", scars = "Added to the six core scars." })[def.key]
+    local hint = ({ traits = "Added to the generic traits.", relics = "Added to the generic relics.", scars = "Added to the six core scars.",
+        phaseAwards = "What a phase is worth. The last one counts for every later phase." })[def.key]
     nodes[#nodes + 1] = Kit.row({ Kit.text(hint or "", { color = Kit.COLOR.muted, size = 14 }),
         ctx:button("Add " .. def.singular, function() state.entry, state.index = {}, nil end, { w = 170, style = "primary", disabled = readOnly }) }, { h = 34 })
     if #rules[def.key] == 0 then
@@ -137,10 +149,17 @@ end
 -- @param o table { setField = function(key, value), changed = function(listKey, oldName, entry), readOnly = boolean }
 -- @return table Array of nodes
 function RulesEditor.build(ctx, rules, state, o)
-    state.group = state.group or "Force"
     local options = {}
-    for _, g in ipairs(GROUPS) do options[#options + 1] = { g, g } end
-    local nodes = { ctx:choice(options, state.group, function(g) state.group, state.entry = g, nil end) }
+    local list = groups(rules)
+    if not Utils.indexOf(list, state.group) then state.group = list[1] end
+    for _, g in ipairs(list) do options[#options + 1] = { g, g } end
+    local nodes = { ctx:choice(options, state.group, function(g) state.group, state.entry = g, nil end, { size = #list > 8 and 13 or nil }) }
+    if state.group == "Notes" then
+        nodes[2] = Kit.text("Rules the tracker has no number for: write or paste them here. They are saved with the rules.", { size = 14, color = Kit.COLOR.muted })
+        nodes[3] = o.readOnly and Kit.card({ Kit.text(rules.notes ~= "" and rules.notes or "No notes.", { top = true, size = 14, h = 400 }) })
+            or Kit.row({ ctx:input("notes", { form = rules, multiline = true, limit = Ruleset.NOTES_LIMIT, size = 14, placeholder = "Rules text, matchups, prizes..." }) }, { h = 400 })
+        return nodes
+    end
     local body = state.group == "Lists" and listEditor(ctx, rules, state, o.changed or function() end, o.readOnly)
         or fields(ctx, rules, state.group, o.setField, o.readOnly)
     for _, n in ipairs(body) do nodes[#nodes + 1] = n end

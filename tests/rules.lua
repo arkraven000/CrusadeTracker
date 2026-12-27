@@ -473,8 +473,8 @@ test("names in other alphabets survive typing, clipping and trimming", function(
     local fancy = "A𝕯𝖆𝖗𝖐" for n = 1, 5 do local cut = Kit.clip(fancy, n) assert(cut == fancy or cut:sub(-#"…") == "…") assert(t.Mock.validText(cut), "half a character at " .. n) end
 end)
 test("the source avoids what MoonSharp gets wrong", function()
-    local files = { "core/DataModel", "core/Global", "core/Store", "core/Utils", "crusade/Battle", "crusade/Campaign", "crusade/Map", "crusade/Progression", "crusade/Requisitions", "crusade/Stats", "crusade/Validator",
-        "import/RosterImport", "persistence/Vault", "rules/Library", "rules/Ruleset", "ui/App", "ui/Kit", "ui/screens/BattleScreens", "ui/screens/Forces", "ui/screens/Overview", "ui/screens/RulesEditor", "ui/screens/Settings", "ui/screens/Setup", "ui/screens/World" }
+    local files = { "core/DataModel", "core/Global", "core/Store", "core/Utils", "crusade/Battle", "crusade/Campaign", "crusade/Dominatus", "crusade/Map", "crusade/Phases", "crusade/Progression", "crusade/Requisitions", "crusade/Stats", "crusade/Validator",
+        "import/RosterImport", "persistence/Vault", "rules/DominatusDeck", "rules/Library", "rules/Ruleset", "ui/App", "ui/Kit", "ui/screens/BattleScreens", "ui/screens/Forces", "ui/screens/Overview", "ui/screens/PhaseScreens", "ui/screens/RulesEditor", "ui/screens/Settings", "ui/screens/Setup", "ui/screens/World" }
     for _, name in ipairs(files) do
         local n = 0
         local f = assert(io.open("src/" .. name .. ".lua"))

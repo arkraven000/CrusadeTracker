@@ -1,6 +1,6 @@
 --[[ Presses every different button on every screen, each time from a fresh copy
 of a busy campaign, and checks that nothing errors or breaks the campaign.
-Usage: lua5.1 tests/crawl.lua "Menu entry"   (scripts/test.js runs all of them at once) ]]
+Usage: lua5.1 tests/crawl.lua "Menu entry" [dominatus | phases]   (scripts/test.js runs all of them at once) ]]
 package.path = "./?.lua;" .. package.path
 local Mock = require("tests/harness/tts_mock")
 local Driver = require("tests/harness/driver")
@@ -10,7 +10,7 @@ local MAX_DEPTH = 5
 
 Mock.seat(Scenario.seats)
 Driver.boot()
-Scenario.build(8)
+if arg[2] == "dominatus" then Scenario.dominatus() elseif arg[2] == "phases" then Scenario.build(8, "playon1") else Scenario.build(8) end
 local state, sharedTabs = onSave(), nil
 do
     local V = require("src/persistence/Vault")
@@ -31,7 +31,7 @@ local function replay(path)
     for _, t in ipairs(path) do Driver.click("White", t[1], t[2]) end
 end
 
-local menu = { Dashboard = 1, Forces = 1, ["Record battle"] = 1, Battles = 1, Map = 1, Campaign = 1, Requisitions = 1, Statistics = 1, Log = 1, Rules = 1, Settings = 1, Move = 1, Close = 1 }
+local menu = { Dashboard = 1, Forces = 1, ["Record battle"] = 1, Battles = 1, Map = 1, Campaign = 1, Requisitions = 1, Cards = 1, Statistics = 1, Log = 1, Rules = 1, Settings = 1, Move = 1, Close = 1 }
 local seen, queue, presses, screens = {}, { {} }, 0, 0
 while #queue > 0 do
     local path = table.remove(queue, 1)
@@ -72,4 +72,4 @@ while #queue > 0 do
         end
     end
 end
-Mock.print(string.format("%-14s %4d buttons pressed on %4d screens", start, presses, screens))
+Mock.print(string.format("%-14s %4d buttons pressed on %4d screens", (arg[2] and arg[2] .. ": " or "") .. start, presses, screens))

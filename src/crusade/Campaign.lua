@@ -26,9 +26,9 @@ function Campaign.log(kind, text)
     Store.touch()
 end
 
--- Log a change made with +/- buttons. Clicks on the same thing within two
--- minutes become one entry showing the total.
-local function logChange(kind, key, amount, describe)
+--- Log a change made with +/- buttons. Clicks on the same thing within two
+--- minutes become one entry showing the total.
+function Campaign.logChange(kind, key, amount, describe)
     if amount == 0 then return end
     local log = Store.campaign.log
     local last = log[#log]
@@ -263,6 +263,7 @@ end
 -- @param allianceId string Team id
 function Campaign.removeTeam(allianceId)
     local c = Store.campaign
+    for i, t in ipairs(Campaign.teams()) do if t.id == allianceId then Ruleset.dropTeam(c.ruleset, i) break end end
     for _, p in pairs(c.players) do
         if p.allianceId == allianceId then p.allianceId = nil end
     end
@@ -324,25 +325,25 @@ end
 --- Corrections made by hand. Unlike the functions above they are logged, so the
 --- log can explain the standings.
 function Campaign.correctRP(playerId, amount)
-    logChange("force", "rp" .. playerId, Campaign.addRP(playerId, amount), Store.campaign.players[playerId].name .. "'s RP corrected by")
+    Campaign.logChange("force", "rp" .. playerId, Campaign.addRP(playerId, amount), Store.campaign.players[playerId].name .. "'s RP corrected by")
 end
 
 function Campaign.correctResource(playerId, name, amount)
-    logChange("force", "res" .. playerId .. name, Campaign.addResource(playerId, name, amount), Store.campaign.players[playerId].name .. "'s " .. name .. " corrected by")
+    Campaign.logChange("force", "res" .. playerId .. name, Campaign.addResource(playerId, name, amount), Store.campaign.players[playerId].name .. "'s " .. name .. " corrected by")
 end
 
 function Campaign.correctCampaignPoints(playerId, amount)
     local p = Store.campaign.players[playerId]
     local before = p.campaignPoints
     Campaign.addCampaignPoints(playerId, amount)
-    logChange("campaign", "cp" .. playerId, p.campaignPoints - before, p.name .. "'s campaign points corrected by")
+    Campaign.logChange("campaign", "cp" .. playerId, p.campaignPoints - before, p.name .. "'s campaign points corrected by")
 end
 
 function Campaign.correctTeamPoints(allianceId, amount)
     local a = Store.campaign.alliances[allianceId]
     local before = a.campaignPoints
     a.campaignPoints = math.max(0, before + amount)
-    logChange("campaign", "team" .. allianceId, a.campaignPoints - before, a.name .. "'s team bonus changed by")
+    Campaign.logChange("campaign", "team" .. allianceId, a.campaignPoints - before, a.name .. "'s team bonus changed by")
 end
 
 --- Choose a player's stance (nil for none)
@@ -401,6 +402,9 @@ function Campaign.renameListEntry(listKey, old, entry)
             p.stance = new
         elseif listKey == "upgrades" then
             for _, u in ipairs(p.upgrades) do if u.name == old then u.name = new end end
+        elseif listKey == "cards" then
+            for _, card in ipairs(p.cards) do if card.name == old then card.name, card.kind, card.description = new, entry.kind, entry.description end end
+            for i, name in ipairs(p.relicDraw and p.relicDraw.options or {}) do if name == old then p.relicDraw.options[i] = new end end
         end
     end
     for _, u in pairs(c.units) do
@@ -408,6 +412,10 @@ function Campaign.renameListEntry(listKey, old, entry)
         elseif listKey == "scars" then reword(u.battleScars)
         elseif listKey == "traits" then reword(u.battleHonours, "Battle Trait")
         elseif listKey == "relics" then reword(u.battleHonours, "Crusade Relic") end
+    end
+    if listKey == "locations" then
+        if c.location == old then c.location = new end
+        for _, e in ipairs(c.phaseResults) do if e.location == old then e.location = new end end
     end
     if listKey == "resources" then
         for _, b in ipairs(c.battles) do
@@ -441,6 +449,7 @@ end
 --- Would units worth this many points take the force over its Supply Limit?
 -- @return number Points over (0 when it fits)
 function Campaign.overSupply(playerId, points)
+    if Ruleset.isDominatus(Store.campaign.ruleset) then return 0 end -- armies are mustered for each battle
     return math.max(0, Campaign.supplyUsed(playerId) + points - Store.campaign.players[playerId].supplyLimit)
 end
 
@@ -573,7 +582,7 @@ end
 function Campaign.adjustXP(unitId, amount)
     local u = Store.campaign.units[unitId]
     local applied, ranks = Progression.addXP(u, amount, Store.campaign.ruleset)
-    logChange("unit", "xp" .. unitId, applied, Campaign.unitLabel(u) .. " had its XP corrected by")
+    Campaign.logChange("unit", "xp" .. unitId, applied, Campaign.unitLabel(u) .. " had its XP corrected by")
     if ranks > 0 then Campaign.log("unit", Campaign.unitLabel(u) .. " is now " .. Progression.rankName(u) .. ".") end
     Store.touch()
     return applied
@@ -587,7 +596,7 @@ function Campaign.adjustTally(unitId, key, amount, custom)
     local before = t[key] or 0
     t[key] = math.max(0, before + amount)
     local label = ({ unitsDestroyed = "kills", battlesParticipated = "battles", timesDestroyed = "times destroyed" })[key]
-    logChange("unit", "tally" .. unitId .. key, t[key] - before, Campaign.unitLabel(u) .. ": " .. (not custom and label or key))
+    Campaign.logChange("unit", "tally" .. unitId .. key, t[key] - before, Campaign.unitLabel(u) .. ": " .. (not custom and label or key))
     local rules = Store.campaign.ruleset
     if key == "unitsDestroyed" and not custom and u.canGainXP and math.floor(t[key] / rules.killsPerXP) ~= math.floor(before / rules.killsPerXP) then
         return "That passes a kill milestone (every " .. rules.killsPerXP .. "). Corrections give no XP: use Adjust XP if it is owed."
@@ -628,7 +637,7 @@ end
 -- @return boolean, string
 function Campaign.setRule(key, value)
     local c = Store.campaign
-    if key == "phases" and value > 0 and value < c.currentPhase then return false, "Round " .. c.currentPhase .. " has already begun." end
+    if key == "phases" and value > 0 and value < c.currentPhase then return false, Ruleset.phaseWord(c.ruleset) .. " " .. c.currentPhase .. " has already begun." end
     local ok, reason = Ruleset.setField(c.ruleset, key, value)
     if ok then
         for _, u in pairs(c.units) do
@@ -637,6 +646,26 @@ function Campaign.setRule(key, value)
         Store.touch()
     end
     return ok, reason
+end
+
+--- Put another ruleset into the campaign being played. Teams, players, units and
+--- results stay; what players already bought or earned stays too.
+-- @param rules table Complete ruleset (from Ruleset.read or Ruleset.create)
+-- @return boolean, string
+function Campaign.replaceRules(rules)
+    local c = Store.campaign
+    if rules.mode ~= c.ruleset.mode then return false, "Those rules are for another kind of campaign. Start a new campaign with them." end
+    if rules.phases > 0 and rules.phases < c.currentPhase then return false, "Those rules end after " .. rules.phases .. ", but " .. c.currentPhase .. " has already begun." end
+    rules = Utils.deepCopy(rules)
+    if #Campaign.teams() > 0 then
+        rules.teams = {}
+        for i, t in ipairs(Campaign.teams()) do rules.teams[i] = t.name end
+    end
+    c.ruleset = rules
+    for _, u in pairs(c.units) do if not u.isFallen then Progression.refreshRank(u, rules) end end
+    Campaign.syncResources()
+    Campaign.log("campaign", "The rules were replaced by \"" .. rules.name .. "\".")
+    return true, "The campaign now uses \"" .. rules.name .. "\"."
 end
 
 -- Phases and sites ------------------------------------------------------------------
@@ -648,7 +677,7 @@ function Campaign.setPhase(phase)
     phase = Utils.clamp(phase, 1, max)
     if phase ~= c.currentPhase then
         c.currentPhase = phase
-        Campaign.log("campaign", "Round " .. phase .. " begins.")
+        Campaign.log("campaign", Ruleset.phaseWord(c.ruleset) .. " " .. phase .. " begins.")
     end
 end
 
@@ -670,7 +699,7 @@ function Campaign.updateSite(site, level, allianceId)
     if allianceId ~= site.controlledBy then
         Campaign.log("campaign", site.name .. (allianceId and " is held by " .. c.alliances[allianceId].name or " is unclaimed") .. ".")
     end
-    logChange("campaign", "site" .. site.id, level - site.level, site.name .. " level")
+    Campaign.logChange("campaign", "site" .. site.id, level - site.level, site.name .. " level")
     site.level, site.controlledBy = level, allianceId
     Store.touch()
 end

@@ -7,6 +7,7 @@ local App = require("src/ui/App")
 local Utils = require("src/core/Utils")
 local Store = require("src/core/Store")
 local Library = require("src/rules/Library")
+local Dominatus = require("src/crusade/Dominatus")
 local Campaign = require("src/crusade/Campaign")
 local Validator = require("src/crusade/Validator")
 local Vault = require("src/persistence/Vault")
@@ -21,7 +22,17 @@ App.register("rules", {
         ctx.view.rules = ctx.view.rules or {}
         local nodes = {
             Kit.row({ Kit.text("Based on " .. rules.name .. ". Changes apply from now on; recorded battles keep their results.", { size = 14, color = C.muted }),
-                ctx:button("Save for reuse", function() ctx:report(Vault.exportRules(rules)) end, { w = 140, size = 14 }) }, { h = 40 }),
+                ctx:button("Save for reuse", function() ctx:report(Vault.exportRules(rules)) end, { w = 130, size = 14 }),
+                ctx:button("Load rules", function()
+                    local loaded, reason = Vault.savedRules()
+                    if not loaded then return ctx:notify(reason) end
+                    reason = reason and " " .. reason or ""
+                    ctx:confirm("Replace this campaign's rules with \"" .. loaded.name .. "\" from the notebook tab \"" .. Vault.RULES_TAB .. "\"? Teams, players, units and results stay." .. reason, "Load rules", function()
+                        ctx:afterBackup(Vault.backup(), function()
+                            if ctx:report(Campaign.replaceRules(loaded)) then ctx.view.rules = nil end
+                        end)
+                    end)
+                end, { w = 110, size = 14, disabled = not organise }) }, { h = 40 }),
         }
         for _, n in ipairs(RulesEditor.build(ctx, rules, ctx.view.rules, {
             readOnly = not organise,
@@ -161,7 +172,7 @@ App.register("playerForm", {
         for _, q in ipairs(Campaign.players()) do if q ~= p then used[q.color] = true end end
         local function line(label, key, placeholder) return Kit.row({ Kit.text(label, { w = 150 }), ctx:input(key, { placeholder = placeholder, limit = 40 }) }, { h = 36 }) end
         local nodes = { line("Player", "name", "Player name"), line("Faction", "faction", "e.g. Space Wolves"), line("Crusade force", "forceName", "e.g. The Hounds of Morkai"), line("Detachment", "detachment", "Optional") }
-        if p then nodes[#nodes + 1] = Kit.row({ Kit.text("Supply limit", { w = 150 }), ctx:input("supplyLimit", { number = true, limit = 6, w = 120 }), Kit.text("Correction only: the Requisition raises it for RP.", { size = 14, color = C.muted }) }, { h = 36 }) end
+        if p and not Dominatus.active() then nodes[#nodes + 1] = Kit.row({ Kit.text("Supply limit", { w = 150 }), ctx:input("supplyLimit", { number = true, limit = 6, w = 120 }), Kit.text("Correction only: the Requisition raises it for RP.", { size = 14, color = C.muted }) }, { h = 36 }) end
         nodes[#nodes + 1] = Kit.text("Seat colour", { bold = true })
         for i = 1, #Library.COLORS, 5 do
             local cells = {}

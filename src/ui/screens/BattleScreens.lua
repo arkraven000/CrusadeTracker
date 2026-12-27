@@ -14,6 +14,8 @@ local Campaign = require("src/crusade/Campaign")
 local Battle = require("src/crusade/Battle")
 local Map = require("src/crusade/Map")
 local Vault = require("src/persistence/Vault")
+local Ruleset = require("src/rules/Ruleset")
+local Dominatus = require("src/crusade/Dominatus")
 
 local C = Kit.COLOR
 local TESTS_PER_PAGE = 4
@@ -21,7 +23,10 @@ local STEPS = { "Setup", "Armies", "Results", "Aftermath", "Confirm" }
 local RESULT_TEXT = { win = "Win", loss = "Loss", draw = "Draw" }
 local RESULT_COLOR = { win = C.good, loss = C.bad, draw = C.info }
 
-local steps = {}
+local steps, dominatus = {}, {}
+
+-- "this round" or "this phase"
+local function stretch() return Ruleset.phaseWord(Store.campaign.ruleset):lower() end
 
 steps[1] = function(ctx, draft)
     local nodes = { Kit.heading("Who is fighting?") }
@@ -86,7 +91,7 @@ steps[2] = function(ctx, draft)
         ctx:button("Clear", function() while #p.units > 0 do Battle.toggleUnit(draft, p.playerId, p.units[1]) end end, { w = 90, disabled = #p.units == 0 }),
     }, { h = 34 }) }
     if #roster == 0 then
-        nodes[#nodes + 1] = Kit.row({ Kit.text("This player has no units yet."), ctx:button("Go to Forces", function() ctx.view.playerId = p.playerId ctx:go("forces") end, { w = 150 }) }, { h = 34 })
+        nodes[#nodes + 1] = Kit.row({ Kit.text(Dominatus.active() and "No units yet. You can go on without them, but kills and upgrades are then not tracked." or "This player has no units yet."), ctx:button("Go to Forces", function() ctx.view.playerId = p.playerId ctx:go("forces") end, { w = 150 }) }, { h = 34 })
     end
     local items, pager = ctx:page(roster, 24, "battle")
     for i = 1, #items, 2 do
@@ -114,7 +119,10 @@ steps[3] = function(ctx, draft)
         ctx:choice({ { "auto", "By VP" }, { "win", "Win" }, { "draw", "Draw" }, { "loss", "Loss" } }, p.result or "auto", function(r) p.result = r ~= "auto" and r or nil end, { size = 13 }),
         Kit.text(RESULT_TEXT[Battle.result(draft, p)], { w = 46, align = "Center", bold = true, color = RESULT_COLOR[Battle.result(draft, p)] }),
     }, { h = 36, spacing = 4 })
-    nodes[3] = Kit.row({ Kit.text("Agendas", { w = 104 }), ctx:input("agendas", { form = p, id = "agendas_" .. p.playerId, placeholder = "Agendas and how they went (optional)", limit = 200 }) }, { h = 34 })
+    if Dominatus.active() then return dominatus.results(ctx, draft, p, nodes) end
+    local goal = Store.campaign.ruleset.pointsGoal
+    nodes[3] = Kit.row({ Kit.text("Agendas", { w = 104 }), ctx:input("agendas", { form = p, id = "agendas_" .. p.playerId, placeholder = "Agendas and how they went (optional)", limit = 200 }),
+        goal > 0 and ctx:check("Narrative goal met (+" .. goal .. ")", p.goalMet, function() p.goalMet = not p.goalMet or nil end, { w = 220, size = 14 }) or nil }, { h = 34 })
     local head = Kit.header({ { "Unit" }, { "Enemy units killed", 126, "Center" }, { "Bonus XP", 116, "Center" }, { "Marked", 84, "Center" }, { "Destroyed", 96, "Center" } })
     head.attributes.padding = "10 8 0 0"
     nodes[4] = head
@@ -137,7 +145,74 @@ steps[3] = function(ctx, draft)
     return nodes
 end
 
+-- Dominatus: the agenda, and for every unit its kills, its upgrade card and whether it was lost.
+function dominatus.results(ctx, draft, p, nodes)
+    local rules, player = Store.campaign.ruleset, Store.campaign.players[p.playerId]
+    local agendas, at = Dominatus.agendas(p.playerId, draft.phase or Store.campaign.currentPhase), 0
+    for i, a in ipairs(agendas) do if a.name == p.agenda then at = i end end
+    nodes[3] = Kit.row({ Kit.text("Agenda", { w = 104 }),
+        ctx:button(p.agenda or "None attempted", function()
+            p.agenda = (agendas[at + 1] or {}).name
+            if not p.agenda then p.agendaGained = nil end
+        end, { w = 250, style = p.agenda and "active" or "normal", disabled = #agendas == 0 }),
+        Kit.text("Agenda Achieved cards", { align = "Right", color = C.muted }),
+        ctx:stepper(p.agendaGained or 0, function(d) p.agendaGained = Utils.clamp((p.agendaGained or 0) + d, 0, rules.agendaMax) end, { min = 0, max = math.max(0, rules.agendaMax - player.agendaCards), w = 126, disabled = not p.agenda }) }, { h = 34 })
+    local used = Battle.upgradesUsed(draft, p)
+    nodes[4] = Kit.text(p.agenda and "Usually 1 card for 35 or more VP from the agenda's mission, or for meeting its other condition. See the card." or "Click the agenda to choose the one this player attempted.", { size = 13, color = C.muted, h = 20 })
+    if #p.units == 0 then return nodes end
+    local head = Kit.header({ { "Unit" }, { "Enemy units killed", 126, "Center" }, { "Upgrade card (" .. used .. " of " .. Dominatus.upgradeLimit() .. ")", 230, "Center" }, { "Destroyed", 96, "Center" } })
+    head.attributes.padding = "10 8 0 0"
+    nodes[5] = head
+    local items, pager = ctx:page(p.units, 8, "battle")
+    for _, id in ipairs(items) do
+        local u, unitId = Store.campaign.units[id], id
+        nodes[#nodes + 1] = Kit.row({
+            Kit.text(Kit.clip(u.name, 34), { bold = true, size = 14 }),
+            ctx:stepper(draft.kills[id] or 0, function(d) local n = math.max(0, (draft.kills[unitId] or 0) + d) draft.kills[unitId] = n > 0 and n or nil end, { min = 0, w = 126 }),
+            -- The cards say "one CHARACTER model".
+            u.isCharacter and ctx:button(draft.upgrades[id] or "None", function() ctx:report(Battle.cycleUpgrade(draft, p, unitId)) end, { w = 230, size = 13, style = draft.upgrades[id] and "active" or "normal", disabled = #player.cards == 0 })
+                or Kit.text("CHARACTERS only", { w = 230, size = 13, align = "Center", color = C.muted }),
+            ctx:check("Lost", draft.destroyed[id], function() draft.destroyed[unitId] = not draft.destroyed[unitId] or nil end, { w = 96, size = 13 }),
+        }, { h = 38, pad = "10 8 2 2", color = C.card })
+    end
+    nodes[#nodes + 1] = pager
+    return nodes
+end
+
+-- Dominatus: the card each player draws after the battle.
+function dominatus.cards(ctx, draft)
+    local nodes = { Kit.text("Draw here, or choose the card you drew from your own deck with < and >.", { color = C.muted }) }
+    local items, pager = ctx:page(draft.participants, 3, "spoils")
+    for _, p in ipairs(items) do
+        local player, result = Store.campaign.players[p.playerId], Battle.result(draft, p)
+        local due = Dominatus.spoils(draft, p, result)
+        local rows = { Kit.row({ Kit.seat(player, { h = 26, text = Kit.clip(player.name, 24) }), Kit.text(RESULT_TEXT[result], { w = 60, bold = true, color = RESULT_COLOR[result] }),
+            Kit.text(due and "Keeps 1 of " .. due.count .. " " .. due.kind .. (due.count == 1 and " card" or " cards") or "No card", { w = 260, align = "Right", bold = true, color = due and C.gold or C.muted }) }, { h = 26 }) }
+        if due then
+            local cells = { ctx:button(p.drawn and "Draw again" or "Draw", function() Battle.drawSpoils(draft, p) end, { w = 110, style = p.drawn and "normal" or "primary" }) }
+            for _, name in ipairs(p.drawn or {}) do
+                cells[#cells + 1] = ctx:button(Kit.clip(name, 22), function() p.card = name end, { size = 14, style = p.card == name and "active" or "normal", bold = p.card == name })
+            end
+            cells[#cells + 1] = not p.drawn and Kit.space() or nil
+            rows[2] = Kit.row(cells, { h = 34 })
+            local at = 0
+            for i, card in ipairs(due.cards) do if card.name == p.card then at = i end end
+            local function pick(i) p.card = due.cards[(i - 1) % #due.cards + 1].name end
+            local chosen = due.cards[at]
+            rows[3] = Kit.row({ ctx:button("<", function() pick(at > 0 and at - 1 or #due.cards) end, { w = 36 }),
+                Kit.text(chosen and Kit.clip(chosen.name .. ": " .. (chosen.description or ""), 104) or p.drawn and "Choose one of the drawn cards" or "Nothing chosen yet", { align = "Center", size = chosen and 14 or 15, bold = chosen ~= nil, color = chosen and C.text or C.muted }),
+                ctx:button(">", function() pick(at + 1) end, { w = 36 }) }, { h = 34 })
+        else
+            rows[2] = Kit.text(Dominatus.isLast(draft.phase) and "Only the victor gains a card in the last phase." or "This player already has every card that could be drawn.", { size = 14, color = C.muted, h = 24 })
+        end
+        nodes[#nodes + 1] = Kit.card(rows, { spacing = 5 })
+    end
+    nodes[#nodes + 1] = pager
+    return nodes
+end
+
 steps[4] = function(ctx, draft)
+    if Dominatus.active() then return dominatus.cards(ctx, draft) end
     local rules, list = Store.campaign.ruleset, Battle.unitsToTest(draft)
     local nodes = { Kit.row({ Kit.text("Destroyed units test on a D6: " .. rules.outOfActionPass .. "+ passes."),
         ctx:button("Roll all", function() for _, u in ipairs(list) do if not draft.outOfAction[u.id] then Battle.recordTest(draft, u.id, math.random(6)) end end end, { w = 120, style = "primary", disabled = #list == 0 }) }, { h = 34 }) }
@@ -189,7 +264,13 @@ steps[5] = function(ctx, draft)
         local player, r = Store.campaign.players[p.playerId], Battle.rewards(draft, p)
         local result = r.result
         local spent = draft.owed and draft.owed[p.playerId] and draft.owed[p.playerId].rp > 0
-        local gains = { Utils.signed(r.rp) .. " RP" .. (spent and " (already counted)" or r.rp == 0 and rules.rpPerBattle > 0 and " (at the cap)" or "") }
+        local gains = {}
+        if Dominatus.active() then
+            if p.card then gains[1] = p.card end
+            if p.agenda then gains[#gains + 1] = p.agenda .. ": " .. (r.agendas > 0 and Kit.count(r.agendas, "Agenda Achieved card") or "not achieved") end
+        else
+            gains[1] = Utils.signed(r.rp) .. " RP" .. (spent and " (already counted)" or r.rp == 0 and rules.rpPerBattle > 0 and " (at the cap)" or "")
+        end
         if captor == player then gains[#gains + 1] = "takes " .. Map.label(draft.hex) end
         if r.campaignPoints ~= 0 then gains[#gains + 1] = (r.campaignPoints > 0 and "+" or "") .. Kit.count(r.campaignPoints, "campaign point") end
         for _, res in ipairs(rules.resources) do
@@ -209,7 +290,10 @@ steps[5] = function(ctx, draft)
     end
     local items, pager = ctx:page(rows, math.max(2, math.min(9, math.floor((480 - 40 * #draft.participants) / 36))), "review")
     for _, r in ipairs(items) do
-        nodes[#nodes + 1] = Kit.row({ Kit.swatch(Library.colorHex(r.player.color), { w = 8 }), Kit.text(Kit.clip(r.u.name, 30), { w = 240, size = 14 }), Kit.text("+" .. r.xp .. " XP", { w = 64, bold = true, color = r.xp > 0 and C.good or C.muted }),
+        local id = r.u.id
+        nodes[#nodes + 1] = Dominatus.active() and Kit.row({ Kit.swatch(Library.colorHex(r.player.color), { w = 8 }), Kit.text(Kit.clip(r.u.name, 34), { w = 280, size = 14 }), Kit.text(Kit.count(draft.kills[id] or 0, "kill"), { w = 70, size = 14 }),
+            Kit.text(draft.destroyed[id] and "Destroyed" or "Survived", { w = 90, size = 14, color = draft.destroyed[id] and C.bad or C.muted }), Kit.text(draft.upgrades[id] or "", { size = 14, color = C.gold }) }, { h = 28 })
+            or Kit.row({ Kit.swatch(Library.colorHex(r.player.color), { w = 8 }), Kit.text(Kit.clip(r.u.name, 30), { w = 240, size = 14 }), Kit.text("+" .. r.xp .. " XP", { w = 64, bold = true, color = r.xp > 0 and C.good or C.muted }),
             r.fate and Kit.text(Kit.clip(r.fate, 28), { w = 186, size = 13, bold = true, color = C.bad }) or Kit.space({ w = 1 }),
             Kit.text(Kit.clip(r.why, r.fate and 32 or 58), { size = 13, color = r.up and C.gold or C.muted }) }, { h = 28 })
     end
@@ -247,7 +331,7 @@ App.register("battle", {
         if draft.step > 1 and #draft.participants < 2 then draft.step = 1 end
         local progress = {}
         for i, name in ipairs(STEPS) do
-            progress[i] = Kit.text(i .. ". " .. name, { align = "Center", bold = i == draft.step, color = i == draft.step and C.gold or i < draft.step and C.good or C.muted })
+            progress[i] = Kit.text(i .. ". " .. (i == 4 and Dominatus.active() and "Cards" or name), { align = "Center", bold = i == draft.step, color = i == draft.step and C.gold or i < draft.step and C.good or C.muted })
         end
         local nodes = { Kit.row(progress, { h = 30, color = C.card }) }
         for _, n in ipairs(steps[draft.step](ctx, draft)) do nodes[#nodes + 1] = n end
@@ -272,7 +356,7 @@ App.register("battle", {
                     -- Both players may record the same game. Ask now, before the typing.
                     local twin = draft.step == 1 and Battle.duplicateOf(draft)
                     if not twin or draft.twin == twin.id then return forward() end
-                    return ctx:confirm("These players already have a battle this round: " .. Battle.headline(twin, 90) .. ". Is this another game?", "Another game", function() draft.twin = twin.id forward() end)
+                    return ctx:confirm("These players already have a battle this " .. stretch() .. ": " .. Battle.headline(twin, 90) .. ". Is this another game?", "Another game", function() draft.twin = twin.id forward() end)
                 end
                 if not allowed() then return end
                 local function save()
@@ -288,7 +372,7 @@ App.register("battle", {
                 end
                 local twin = Battle.duplicateOf(draft)
                 if not twin or draft.twin == twin.id then return save() end
-                ctx:confirm("These players already have a battle this round: " .. Battle.headline(twin, 90) .. ". Is this another game?", "Save another", save)
+                ctx:confirm("These players already have a battle this " .. stretch() .. ": " .. Battle.headline(twin, 90) .. ". Is this another game?", "Save another", save)
             end, { w = 160, style = "primary", bold = true }),
         }, { h = 42 })
         return nodes
@@ -307,7 +391,7 @@ App.register("history", {
             for _, p in ipairs(b.participants) do scores[#scores + 1] = Kit.clip(p.name, math.max(5, math.floor(56 / #b.participants) - 5)) .. " " .. p.victoryPoints end
             nodes[#nodes + 1] = Kit.row({
                 Kit.column({ Kit.text(Battle.headline(b, 72), { bold = true, h = 20 }),
-                    Kit.text(Kit.clip(table.concat(scores, ", ") .. " · Round " .. (b.phase or 1) .. " · " .. Utils.formatDate(b.date) .. ((b.mission or "") ~= "" and " · " .. b.mission or ""), 92), { size = 13, h = 18, color = C.muted }) }, { spacing = 2 }),
+                    Kit.text(Kit.clip(table.concat(scores, ", ") .. " · " .. Ruleset.phaseWord(Store.campaign.ruleset) .. " " .. (b.phase or 1) .. " · " .. Utils.formatDate(b.date) .. ((b.mission or "") ~= "" and " · " .. b.mission or ""), 92), { size = 13, h = 18, color = C.muted }) }, { spacing = 2 }),
                 ctx:button("Open", function() ctx:go("battleDetail", { battleId = b.id }) end, { w = 80 }),
             }, { h = 52, pad = "12 8 6 6", color = C.card })
         end
@@ -328,10 +412,10 @@ App.register("battleDetail", {
         if not b then return { Kit.text("This battle has been undone.", { h = 30 }) } end
         local last = Battle.canUndo(b)
         local place = b.hex and Map.enabled() and " · " .. Map.label(b.hex) or ""
-        local nodes = { Kit.row({ Kit.text(Kit.clip(Utils.formatDate(b.date) .. " · Round " .. (b.phase or 1) .. " · " .. (b.size or "") .. ((b.mission or "") ~= "" and " · " .. b.mission or "") .. place, 80), { color = C.muted }),
+        local nodes = { Kit.row({ Kit.text(Kit.clip(Utils.formatDate(b.date) .. " · " .. Ruleset.phaseWord(Store.campaign.ruleset) .. " " .. (b.phase or 1) .. " · " .. (b.size or "") .. ((b.mission or "") ~= "" and " · " .. b.mission or "") .. place, 80), { color = C.muted }),
             ctx:button("Undo battle", function()
                 local function leave() ctx:go("history") ctx.view.stack = {} end
-                ctx:confirm("Undo battle " .. (b.number or "") .. "? The XP, tallies, scars, RP and territory it gave are taken back. Purchases, honours and edits made since then stay.", "Undo battle",
+                ctx:confirm("Undo battle " .. (b.number or "") .. "? The " .. (Dominatus.active() and "cards and tallies" or "XP, tallies, scars, RP and territory") .. " it gave are taken back. Purchases, honours and edits made since then stay.", "Undo battle",
                     function() if ctx:report(Battle.undoLast(b.id)) then leave() end end,
                     b.undo.draft and not c.finished and { "Undo and correct it", function()
                         if Battle.isStarted(ctx:draft()) then return ctx:notify("Finish or clear the battle you are entering first.") end
@@ -370,19 +454,19 @@ App.register("battleDetail", {
         end
         for _, p in ipairs(b.participants) do
             nodes[#nodes + 1] = Kit.row({ Kit.seat({ color = p.color or "Grey", name = p.name }, { w = 220, text = Kit.clip(p.name, 20) }), Kit.text(RESULT_TEXT[p.result], { w = 60, bold = true, color = RESULT_COLOR[p.result] }),
-                Kit.text(p.victoryPoints .. " VP", { w = 70 }), Kit.text(Utils.signed(p.rp or 0) .. " RP" .. ((p.campaignPoints or 0) > 0 and ", +" .. Kit.count(p.campaignPoints, "campaign point") or ""), { size = 13, color = C.muted }) }, { h = 34, pad = "12 8 2 2", color = C.card })
+                Kit.text(p.victoryPoints .. " VP", { w = 70 }), Kit.text(Dominatus.active() and Kit.clip((p.card or "No card") .. (p.agenda and " · " .. p.agenda .. ((p.agendaGained or 0) > 0 and " achieved (" .. p.agendaGained .. ")" or ", not achieved") or ""), 60) or Utils.signed(p.rp or 0) .. " RP" .. ((p.campaignPoints or 0) > 0 and ", +" .. Kit.count(p.campaignPoints, "campaign point") or ""), { size = 13, color = C.muted }) }, { h = 34, pad = "12 8 2 2", color = C.card })
             for _, id in ipairs(p.units) do rows[#rows + 1] = { id = id, color = p.color or "Grey" } end
         end
         if b.captured and c.players[b.captured] then nodes[#nodes + 1] = Kit.text(c.players[b.captured].name .. " captured " .. Map.label(b.hex) .. ".", { color = C.gold }) end
-        nodes[#nodes + 1] = Kit.header({ { "", 8 }, { "Unit" }, { "XP", 60, "Center" }, { "Kills", 60, "Center" }, { "Outcome", 330 } })
+        if #rows > 0 then nodes[#nodes + 1] = Kit.header({ { "", 8 }, { "Unit" }, { Dominatus.active() and "" or "XP", 60, "Center" }, { "Kills", 60, "Center" }, { "Outcome", 330 } }) end
         local items, pager = ctx:page(rows, math.max(3, math.min(11, math.floor((508 - 42 * #b.participants) / 38))), "detail")
         for _, r in ipairs(items) do
             local u, id = c.units[r.id], r.id
             local out = b.outOfAction[id]
-            local outcome = (b.destroyed[id] and (out and (out.outcome == "Passed" and "Destroyed, recovered" or out.outcome) .. " (rolled " .. out.roll .. ")" or "Destroyed") or "Survived") .. (b.marked[id] and ". Marked for Greatness" or "")
+            local outcome = (b.destroyed[id] and (out and (out.outcome == "Passed" and "Destroyed, recovered" or out.outcome) .. " (rolled " .. out.roll .. ")" or "Destroyed") or "Survived") .. (b.marked[id] and ". Marked for Greatness" or "") .. (b.upgrades[id] and ", with " .. b.upgrades[id] or "")
             nodes[#nodes + 1] = Kit.row({ Kit.swatch(Library.colorHex(r.color), { w = 8 }),
                 ctx:button(Kit.clip(b.unitNames[id] or (u and u.name) or "Unknown unit", 34), function() ctx:go("unit", { unitId = id }) end, { style = "link", align = "Left", size = 14, disabled = u == nil }),
-                Kit.text("+" .. (b.xp[id] or 0), { w = 60, align = "Center" }), Kit.text(b.kills[id] or 0, { w = 60, align = "Center" }),
+                Kit.text(Dominatus.active() and "" or "+" .. (b.xp[id] or 0), { w = 60, align = "Center" }), Kit.text(b.kills[id] or 0, { w = 60, align = "Center" }),
                 Kit.text(Kit.clip(outcome, 48), { w = 330, size = 13, color = b.destroyed[id] and C.bad or C.muted }) }, { h = 30 })
         end
         nodes[#nodes + 1] = pager

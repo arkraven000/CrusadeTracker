@@ -6,7 +6,7 @@ in the centre, on the right or on the left. Each player has their own window.
 
 ## Start a campaign
 
-1. **Campaign**: name it and pick a starting point.
+1. **Campaign**: name it, choose Crusade or [Dominatus](#dominatus), and pick a starting point.
 2. **Players**: press *Add everyone seated*, or add people by hand. Click the colour to change the seat.
 3. **Teams**: rename, add or remove teams, and click a player's team to change it.
 4. **Rules**: change any number, or add your own resources, upgrades, traits and so on.
@@ -70,6 +70,38 @@ whose hex is at stake in step 1 of the battle.
 In the last round it becomes **Finish campaign**, which records the winner. A finished campaign takes no more
 battles until it is reopened. An open-ended campaign is finished from the Campaign screen.
 
+### Campaigns scored by phase
+
+Pariah Nexus, Armageddon and the presets for Play On seasons 1 and 2 score each phase by itself. The button is then **Close phase**.
+It shows each side's points and battles won, and the score the phase is worth. Correct that with + and - if your group broke
+a tie another way. Closing records the result and sets the points back to 0; the score decides the campaign.
+**Reopen phase** on the same screen undoes this, as long as no battle of the next phase has been saved.
+Results are kept under Statistics > Phases. Everything about it can be changed under Rules > Scoring.
+
+Armageddon gives points for meeting a narrative goal: tick *Narrative goal met* in the Results step.
+
+## Dominatus
+
+Dominatus is the narrative campaign deck from the Armageddon box: two or three alliances, five battles each over three phases.
+Units gain no XP, scars or Requisition Points; players collect cards. You need the deck or its rules at hand, because
+the tracker holds card names and a short reminder, not the full wording.
+
+![Dominatus dashboard](images/dominatus.png)
+
+1. **Start of a phase**: Campaign > Location draws one of the phase's three locations, or choose the card you drew.
+2. **Record a battle**: in *Results* choose the agenda and how many Agenda Achieved cards it earned, and which CHARACTER had which upgrade card
+   (up to three an army). In *Cards* each player draws: the winner a Battle Honour, the other a Battle Skill, both a Skill after a
+   draw, and one more to choose from when an agenda was achieved. Draw here, or pick the card drawn from your own deck. In the
+   last phase only the winner gains a card. Units are optional; without them only kills and upgrades go untracked.
+3. **Close phase**: the alliance with the most Battle Honours of the phase takes the location, and the one with the most
+   Agenda Achieved cards is in ascendancy. If the honours are level, you decide. Location bonuses are shown, not carried out:
+   add or swap those cards on the **Cards** screen.
+4. **Relics**: after phases 1 and 2 each player with Agenda Achieved cards draws Relics and keeps one, on the **Cards** screen. The next phase
+   cannot be closed before that.
+
+The rules give each alliance its own ending and name no single winner. When the campaign is finished, the tracker names the
+alliance with the most Narrative Points in the last phase, then in all. That is this tracker's own convention.
+
 ## Custom rules
 
 Renaming a list entry brings along what players already have under the old name. **Rules** changes the campaign you are playing. New numbers apply from now on; past battles keep their results.
@@ -83,8 +115,11 @@ Under **Lists**:
 | Extra unit tallies | A counter on every unit card |
 | Strategic stances | A choice per player, on the Campaign screen. It stays until changed |
 
+Under **Notes** you can write up to 2,000 characters of rules the tracker has no number for.
+
 *Save for reuse* writes the rules to the notebook tab "Crusade Rules". They then show up as a starting point
-for new campaigns on any table with that tab.
+for new campaigns on any table with that tab. *Load rules* replaces the rules of the campaign you are playing with the ones in that
+tab. You can also write the tab yourself: see [Adding rules](RULES_PACKS.md).
 
 ## Saving, moving and sharing
 
