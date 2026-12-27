@@ -1,109 +1,54 @@
-# Build Pipeline
+# Build and release
 
-The build pipeline bundles all Lua modules into a single file and embeds it
-(along with the XML UI) into a TTS save-file JSON ready for Tabletop Simulator.
+`npm run build` bundles `src/core/Global.lua` and everything it requires with
+[luabundler](https://github.com/Benjamin-Dobell/luabundler), and writes to `dist/`:
 
-## Prerequisites
+| File | Contents |
+|------|----------|
+| `Global.bundled.lua` | The whole mod as one script |
+| `CrusadeTrackerObject.json` | A Saved Object: one gold block that carries the script and the campaign |
+| `CrusadeTracker.json` | `tts_template/save_template.json` (a plain table) with that block on it |
 
-- **Node.js** 18+ (20 recommended)
-- **npm** (comes with Node.js)
+Nothing is downloaded at run time: the block is built into the game and the map is drawn
+with lines, so there are no images to host.
 
-## Quick Start
+The bundle also works pasted into a table's Global script. Use the object unless you own
+that script, because Global can hold only one.
 
-```bash
-# Install dependencies (one time)
-npm install
+## Update a running campaign to a new build
 
-# Full build — produces dist/CrusadeTracker.json
-npm run build
+1. In the old tracker: Settings > Save and share > **Export campaign**.
+2. Delete the old block and spawn the new one.
+3. Press **Load** next to "Crusade Export" on the welcome screen.
 
-# Bundle Lua only — produces dist/Global.bundled.lua
-npm run build:bundle-only
-```
+Older save formats are upgraded when they load (`Store.migrate`).
 
-## What the Build Does
+## Tests
 
-### Step 1: Bundle Lua (`luabundler`)
+- `npm test` runs `tests/run.lua` on Lua 5.1 and on MoonSharp 2.0, the interpreter family the game uses, and
+  `tests/crawl.lua` on Lua 5.1. All use `tests/harness/tts_mock.lua`, which raises an error for any API member TTS
+  does not document. MoonSharp needs mono (`mono-runtime`, `mono-mcs`); its package is downloaded once, checked and
+  kept in `.cache/`. Without mono that part is skipped with a warning, and fails in CI.
+- Run `npm run build` first, so that the bundle is tested too.
+- `npm run screens [folder]` renders every screen with Unity's layout rules
+  (`tests/harness/layout.js`), fails if text is cut or elements overflow, and saves pictures.
 
-[`luabundler`](https://github.com/Benjamin-Dobell/luabundler) walks the
-dependency graph starting from `src/core/Global.lua`, resolves every
-`require("src/...")` call, and produces a single self-contained Lua file with an
-embedded module loader.
+## Check in the game
 
-- **Input:** `src/core/Global.lua` + all 40+ modules it transitively requires
-- **Output:** `dist/Global.bundled.lua`
-- **Path resolution:** `require("src/core/Utils")` resolves to `./src/core/Utils.lua`
+The imitation cannot prove these. Go through them in Tabletop Simulator before publishing:
 
-The bundled file replaces every `require()` call with `__bundle_require()` and
-inlines each module's source, so TTS (which has no filesystem access) can load
-everything from a single script string.
-
-### Step 2: Embed into TTS Save JSON
-
-A Node.js script reads the template save file (`tts_template/save_template.json`),
-injects the bundled Lua into `"LuaScript"` and the XML UI into `"XmlUI"`, and
-writes the result to `dist/CrusadeTracker.json`.
-
-- **Template:** `tts_template/save_template.json` — the base TTS scene with
-  table settings, notebook objects, and lighting
-- **Output:** `dist/CrusadeTracker.json` — a complete, playable TTS save file
-
-## Using the Output
-
-### Loading in TTS
-
-1. Copy `dist/CrusadeTracker.json` to your TTS saves directory:
-   - **Windows:** `~/Documents/My Games/Tabletop Simulator/Saves/`
-   - **macOS:** `~/Library/Tabletop Simulator/Saves/`
-   - **Linux:** `~/.local/share/Tabletop Simulator/Saves/`
-2. Open TTS → **Games** → **Save & Load** → Load your save
-
-### Publishing to Workshop
-
-1. Load the compiled save in TTS
-2. Go to **Modding** → **Steam Workshop Upload**
-3. Fill in metadata and upload
-
-## CI/CD (GitHub Actions)
-
-The `.github/workflows/build.yml` workflow runs on every push and PR to `main`:
-
-1. Installs Node.js and npm dependencies
-2. Bundles Lua modules
-3. Builds the TTS save JSON
-4. Uploads both artifacts for download
-
-To add Lua linting, uncomment the `luacheck` steps in the workflow and create a
-`.luacheckrc` configuration file.
-
-## Customizing the Template Save
-
-The template at `tts_template/save_template.json` defines the base scene. To
-update it:
-
-1. Set up your scene in TTS (table, notebooks, any static objects)
-2. Save the game
-3. Find the save file in your TTS saves directory
-4. Copy it to `tts_template/save_template.json`
-5. Clear the top-level `LuaScript`, `LuaScriptState`, and `XmlUI` fields
-   (the build script fills these in)
-6. Commit the updated template
-
-## Project Structure
-
-```
-CrusadeTracker/
-├── src/                          # Source Lua & XML
-│   ├── core/Global.lua           # Entry point (requires all modules)
-│   ├── ui/UI.xml                 # XML UI definition
-│   └── ...                       # 40+ Lua modules
-├── tts_template/
-│   └── save_template.json        # Base TTS scene (no scripts embedded)
-├── scripts/
-│   └── build.js                  # Build script
-├── dist/                         # Build output (gitignored)
-│   ├── Global.bundled.lua        # Bundled Lua
-│   └── CrusadeTracker.json       # Compiled TTS save
-├── .github/workflows/build.yml   # CI pipeline
-└── package.json                  # npm config & scripts
-```
+1. Spawn the Saved Object on a busy table. The CRUSADE tab appears and the table's own UI still works.
+2. Create a campaign, record a battle, save the game, reload it. Everything is still there.
+3. Rewind time (Ctrl+Z) after a change. The tracker shows the earlier state.
+4. Two players open their windows at once. Each sees only their own. Another player's click may interrupt typing after
+   about a second and a half, but nothing typed is lost.
+5. Paste a full New Recruit export into the "Crusade Import" notebook tab and import it.
+6. Settings > Export campaign writes a complete "Crusade Export" tab. Load it on another table.
+7. Map > Draw on table shows the map at a sensible size and height, also after the block is moved or turned.
+8. Load another save, and spawn a second tracker block: the first keeps working and the second says why it does not.
+9. Settings > End campaign, save, reload: the ended campaign does not come back.
+10. In the chat tab, `/execute print(pcall(table.remove, {}, 1))` prints `false` and an error, and
+    `/execute print((("90"):gsub("‹", "<")))` prints `<0`. That confirms the game's Lua behaves like the one tested here.
+11. Type a name with accents, Cyrillic or an emoji, and notes with line breaks. They come back unchanged after another player clicks.
+12. Put the block in a bag and take it out: the campaign is still there.
+13. Text is readable, and nothing overlaps at your usual resolution and UI scale.

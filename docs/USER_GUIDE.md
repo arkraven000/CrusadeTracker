@@ -1,482 +1,110 @@
-# Crusade Campaign Tracker - User Guide
+# User guide
 
-**Version**: 1.0.0-alpha
-**Edition**: Warhammer 40,000 10th Edition
+Open or close your window with the gold **CRUSADE** tab at the right edge of the screen, by
+typing `!crusade` in chat, or by right-clicking the gold block. **Move** docks the window
+in the centre, on the right or on the left. Each player has their own window.
 
----
+## Start a campaign
 
-## Table of Contents
+1. **Campaign**: name it and pick a starting point.
+2. **Players**: press *Add everyone seated*, or add people by hand. Click the colour to change the seat.
+3. **Teams**: rename, add or remove teams, and click a player's team to change it.
+4. **Rules**: change any number, or add your own resources, upgrades, traits and so on.
+5. **Review**: create the campaign.
 
-1. [Introduction](#introduction)
-2. [Getting Started](#getting-started)
-3. [Campaign Management](#campaign-management)
-4. [Order of Battle](#order-of-battle)
-5. [Battle Tracking](#battle-tracking)
-6. [Battle Honours & Requisitions](#battle-honours--requisitions)
-7. [Territory System](#territory-system)
-8. [Statistics & Analytics](#statistics--analytics)
-9. [Data Management](#data-management)
-10. [Troubleshooting](#troubleshooting)
+All of it can be changed later under Settings, Campaign and Rules.
 
----
+## Build your force
 
-## Introduction
+**Forces > Add unit** adds one unit. **Import list** reads a whole army:
 
-The Crusade Campaign Tracker is a comprehensive tool for managing Warhammer 40,000 10th Edition Crusade campaigns in Tabletop Simulator. It automates all the bookkeeping, calculations, and tracking required for running an engaging Crusade campaign.
+1. Export the list from New Recruit (JSON or text) or the Warhammer 40,000 app (text).
+2. Open the notebook at the top of the screen, find the tab **Crusade Import** and paste the export there.
+   Everyone shares that tab, so take turns. It is emptied once a list has been added.
+3. Press *Read notebook*, untick anything you do not want, and press *Add*.
 
-### Key Features
+Units already in your force are left unticked, so importing an updated list adds only what is new.
+Plain text lists do not always say which units are Epic Heroes, Swarms or Fortifications. Switch *Gains XP* off for those
+before adding, and check model counts and keywords afterwards. Enhancements in the list are added without paying RP.
+You are asked first if the list or unit goes over your Supply Limit.
 
-- ✅ **Automatic Crusade Points Calculation** - CP formula: `floor(XP/5) + Honours - Scars`
-- ✅ **Complete XP System** - All 3 award types with automatic rank progression
-- ✅ **Battle Tracking** - 3-step workflow for recording battles
-- ✅ **Battle Honours & Scars** - 12 traits, 6 weapon mods, 12 relics (3 tiers)
-- ✅ **Requisitions** - All 6 requisition types with variable costs
-- ✅ **Hex Map System** - Territory control with visual overlays
-- ✅ **Statistics Dashboard** - Campaign analytics and leaderboards
-- ✅ **Data Persistence** - 5-notebook system with automatic backups
+Click a unit to open its card: XP, tallies, honours, scars, Enhancement and wargear. *History and notes* shows its battles and
+everything written about it. Removing an honour asks whether it was lost for good or picked by mistake; after a mistake the
+unit chooses again. *Leaves the force* retires a unit or marks it destroyed; *Left the force* on the roster lists them, and
+*Return to roster* on the card brings one back.
+Click an honour or scar to read its full text. The + and - buttons are for corrections and for rewards the tracker does not know about.
 
----
+## Record a battle
 
-## Getting Started
+Pick your opponents (you are already in), the size and, on a map campaign, the hex. Then:
 
-### Creating a New Campaign
+- **Armies**: tick the units that took part, or press *Last army* or *Whole force*.
+- **Results**: victory points, enemy units each unit destroyed, bonus XP from agendas, who was Marked for
+  Greatness, and which units were lost. The winner follows from victory points unless you choose a result.
+  Teammates' points are added together. If only teammates play, each is on their own side.
+- **Aftermath**: roll Out of Action tests here or enter your own dice. A failed test costs a Battle Scar or a
+  Battle Honour.
+- **Confirm**: check rewards, scars, losses and rank-ups, add notes, and save.
 
-1. When you load the mod, you'll see the **Campaign Setup Wizard**
-2. **Step 1: Campaign Details**
-   - Enter campaign name
-   - Set supply limit (default: 50 PL)
-   - Choose rules variant (10th Edition)
+Nothing changes until you save, and a half-entered battle survives closing the window or reloading.
+The latest battle can be undone from its page under **Battles**, then the one before it, up to ten back. Only what the
+battle gave is taken back; purchases, honours and edits made since then stay, and you are told if something no longer fits.
+*Undo and correct it* reopens the entries so you can change and save them again. If both players enter the same game,
+the second is asked at step 1 whether it really is another game.
 
-3. **Step 2: Map Configuration** (Optional)
-   - Set map dimensions (width × height)
-   - Select a map skin theme
-   - Enable hex grid guides if desired
+Units that rank up show *Pick honour* on the roster and appear on the dashboard; *All* there, or *Pick honours* on the battle's
+page, lists every one. A unit with three scars and no honours cannot be lost while such an honour is still waiting.
 
-4. **Step 3: Add Players**
-   - Enter player name, faction, and color
-   - Add as many players as needed
-   - You can add more players later
+## Map
 
-5. **Step 4: Mission Pack** (Optional)
-   - Select a mission pack for special resources
-   - Or skip for standard Crusade rules
+Click a hex to name it, give it to a player, move an army there or start a battle over it.
+**Matchups** lists opposing armies in the same or neighbouring hexes; click one to start that battle.
+By default the winner takes the hex, and each army moves one hex per round after its first placement. Both can be
+changed under Rules > Campaign, and an organiser can always allow an extra move. When neighbouring armies fight, choose
+whose hex is at stake in step 1 of the battle.
+*Draw on table* outlines the map on the table itself.
 
-6. **Step 5: Review & Create**
-   - Review all settings
-   - Click "Create Campaign" to begin!
+## Rounds
 
-### Main Campaign Panel
+**Next round** on the dashboard lists what is still open: unplayed matchups, armies that have not moved, honours to pick.
+In the last round it becomes **Finish campaign**, which records the winner. A finished campaign takes no more
+battles until it is reopened. An open-ended campaign is finished from the Campaign screen.
 
-Once created, the main panel shows:
-- Campaign name and status
-- Player count and total units
-- Battle count
-- Quick action buttons
+## Custom rules
 
----
+Renaming a list entry brings along what players already have under the old name. **Rules** changes the campaign you are playing. New numbers apply from now on; past battles keep their results.
+Under **Lists**:
 
-## Campaign Management
+| List | What it adds |
+|------|--------------|
+| Resources | A currency each player holds, with automatic income per battle and per win |
+| Upgrades | Things to buy with RP or a resource, on the Requisitions screen. They can be given back |
+| Battle traits, relics, scars | Choices added to the standard ones |
+| Extra unit tallies | A counter on every unit card |
+| Strategic stances | A choice per player, on the Campaign screen. It stays until changed |
 
-### Adding Players
+*Save for reuse* writes the rules to the notebook tab "Crusade Rules". They then show up as a starting point
+for new campaigns on any table with that tab.
 
-1. Click **"Manage Players"** from the main panel
-2. Click **"Add Player"**
-3. Enter player details:
-   - Name
-   - Faction
-   - Color (for territory markers)
-4. Click **"Confirm"**
+## Saving, moving and sharing
 
-### Player Resources
+- The campaign is part of the table. **Save your game** in Tabletop Simulator as usual.
+- To use it on another table, right-click the gold block > *Save Object*, and spawn it there. Or use
+  Settings > Save and share > *Export campaign*, and paste the text into "Crusade Import" on the other table.
+- Two rotating backups are kept in the notebook after every battle. Load them from the same page.
+- *End campaign* keeps a copy in a notebook tab of its own, "Crusade Archive: (name)".
+- *Write rosters* puts readable Orders of Battle in the notebook.
+- Exports and backups contain players' names and Steam ids. Keep that in mind before posting one publicly.
 
-Each player has:
-- **Requisition Points (RP)** - Gained from battles (1 for loser, 2-3 for winner)
-- **Supply Limit** - Maximum Crusade Points allowed (default: 50 PL)
-- **Supply Used** - Current CP total from Order of Battle
+If saved data cannot be read, the tracker keeps the original and offers your backups. It never overwrites it by itself, and
+when you choose one or start over, the unreadable data goes to the notebook tab "Crusade Unreadable".
 
-### Saving Your Campaign
+If another script wipes the screen, type `!crusade` to bring the tracker back.
 
-The campaign **auto-saves every 5 minutes** to the notebook system. You can also:
-- Click **"Save Campaign"** for a manual save
-- The system maintains **10 rolling backups** for recovery
+## Who can change what
 
----
-
-## Order of Battle
-
-### Adding Units
-
-#### Method 1: Manual Entry
-
-1. Click **"Manage Forces"**
-2. Select your player from the dropdown
-3. Click **"Add Unit"**
-4. Fill in unit details:
-   - Name and unit type
-   - Battlefield role
-   - Points cost
-   - Unit flags (CHARACTER, TITANIC, etc.)
-5. Click **"Save"**
-
-#### Method 2: New Recruit Import
-
-1. Export your unit from **New Recruit** as JSON
-2. Click **"Import from New Recruit"**
-3. Paste the JSON data
-4. The system auto-detects unit flags from keywords
-5. Click **"Import"**
-
-### Unit Details
-
-Each unit tracks:
-- **Experience Points (XP)** - Gained from battles
-- **Rank** - 1-5 based on XP (every 6 XP = 1 rank)
-- **Crusade Points (CP)** - Auto-calculated: `floor(XP/5) + Honours - Scars`
-- **Battle Honours** - Traits, Weapon Mods, Relics
-- **Battle Scars** - Max 3 scars
-- **Combat Tallies** - Kills tracked for XP awards
-
-### Editing Units
-
-1. Click the unit card in **Manage Forces**
-2. Modify any field
-3. **CP recalculates automatically** as you make changes
-4. Click **"Save"** to confirm
-
-### Supply Tracking
-
-The supply bar shows your current CP usage:
-- **Green**: Under 50% of limit
-- **Yellow**: 50-75%
-- **Orange**: 75-90%
-- **Red**: Over 90% (exceeding limit!)
-
----
-
-## Battle Tracking
-
-### Recording a Battle
-
-Click **"Record Battle"** to start the 3-step workflow:
-
-#### Step 1: Battle Setup
-
-- Select mission type
-- Set battle size (Combat Patrol, Incursion, Strike Force, Onslaught)
-- Choose participants (2+ players)
-- Assign units to deployment
-
-#### Step 2: Battle Results
-
-- Select winner (or draw)
-- Enter Victory Points
-- Mark destroyed units (for Out of Action tests)
-- Record combat tallies (kills per unit)
-
-#### Step 3: Post-Battle
-
-**XP Awards** (automatic):
-1. **Battle Experience** - All participating units get +1 XP
-2. **Every Third Kill** - Auto-calculated from combat tallies
-3. **Marked for Greatness** - Each player selects one unit for +3 XP
-
-**Out of Action Tests**:
-- Roll D6 for each destroyed unit
-- On 1: Choose consequence:
-  - **Devastating Blow**: Remove 1 Battle Honour
-  - **Battle Scar**: Gain 1 Battle Scar (max 3)
-- On 2-6: Unit survives unscathed
-
-**Requisition Points**:
-- Loser gains **1 RP**
-- Winner gains **2 RP** (3 if TITANIC destroyed)
-
-#### Step 4: Finish
-
-- Review the battle summary
-- Click **"Complete Battle"** to finalize
-- Territory control updates automatically
-
-### Battle History
-
-View all past battles in **"Battle History"**:
-- Filter by player or battle size
-- Sort by date
-- Click any battle to see full details
-- 10 battles per page with pagination
-
----
-
-## Battle Honours & Requisitions
-
-### Gaining Battle Honours
-
-Units gain honours when they:
-1. Rank up (1st, 2nd, 3rd, 4th, and 5th rank-ups)
-2. Achieve specific Agendas
-3. Use the **Renowned Heroes** requisition
-
-### Selecting Honours
-
-Click **"Battle Honours"** and choose a category:
-
-**1. Battle Traits** (12 generic, plus faction-specific)
-- Inspiring Leader, Lethal Sharpshooter, Blade Master, etc.
-- Cost: +1 CP each
-
-**2. Weapon Modifications** (6 types)
-- Roll 2D6 to get TWO different modifications
-- Rending, Blazing, Venomous, Brutal, Master-crafted, Heirloom
-- Cost: +1 CP each
-
-**3. Crusade Relics** (3 tiers)
-- **Artificer Relics** (+1 CP): Any rank, 5 options
-- **Antiquity Relics** (+2 CP): Heroic rank+, 4 options
-- **Legendary Relics** (+3 CP): Legendary rank only, 3 options
-- CHARACTER units only!
-
-### Using Requisitions
-
-Click **"Requisitions"** to spend RP:
-
-1. **Increase Supply Limit** (1 RP)
-   - +5 PL to supply limit
-
-2. **Renowned Heroes** (1-3 RP variable)
-   - Give a Battle Honour to one unit
-   - Cost increases with each enhancement: 1, 2, 3 RP
-
-3. **Legendary Veterans** (3 RP)
-   - One unit can exceed 30 XP cap
-
-4. **Rearm and Resupply** (1 RP)
-   - Remove 1 Battle Scar from a unit
-
-5. **Repair and Recuperate** (1-5 RP variable)
-   - Restore destroyed unit to Order of Battle
-   - Cost: 1 + number of Battle Honours (max 5 RP)
-
-6. **Fresh Recruits** (1-4 RP variable)
-   - Add new unit starting with experience
-   - Cost: 1 (Battle-ready), 2 (Blooded), 3 (Battle-hardened), 4 (Heroic)
-
----
-
-## Territory System
-
-### Hex Map
-
-If your campaign uses the hex map:
-- Each hex can be controlled by one player
-- Winner of battles on a hex claims it
-- Territories provide bonuses
-
-### Territory Bonuses
-
-Configure bonuses for strategic hexes:
-- **RP Generation**: +1 RP per turn
-- **Resource Nodes**: Mission pack resources
-- **Battle Honours**: Grant free honours
-- **Custom**: Define your own
-
-### Alliances
-
-For 3+ player campaigns, create alliances:
-- Share territories
-- Share resources
-- Shared victory conditions
-- Modify alliance members anytime
-
-### Faction Tokens
-
-Place special markers on the map:
-- **Strategic Objectives**: Important locations
-- **Fortifications**: Defensive positions
-- **Resource Nodes**: Generate RP
-- **Relics**: Ancient artifacts
-- **Shrines**: Morale bonuses
-- **Outposts**: Forward bases
-- **Custom**: Your own markers
-
----
-
-## Statistics & Analytics
-
-### Campaign Overview
-
-View overall campaign statistics:
-- Total players, units, battles
-- Average RP across all players
-- Total territories controlled
-- Total XP earned campaign-wide
-- Total units destroyed
-- Total honours and scars
-
-### Player Leaderboards
-
-Ranked by:
-- **Wins**: Most battles won
-- **Win Rate**: Best win percentage
-- **RP**: Most Requisition Points
-- **Territories**: Most hexes controlled
-
-### Unit Rankings
-
-Top units by:
-- **Experience**: Highest XP
-- **Kills**: Most units destroyed
-- **Crusade Points**: Highest CP
-
-### Battle Analytics
-
-Review battle statistics:
-- Total battles by size
-- Average Victory Points
-- Total units destroyed
-- Average units per battle
-
----
-
-## Data Management
-
-### Auto-Save System
-
-The campaign auto-saves every **5 minutes** to 5 notebooks:
-- **Campaign_Core**: Config, players, alliances, rules
-- **Campaign_Map**: Hex map and territories
-- **Campaign_Units**: Player rosters (organized by player)
-- **Campaign_History**: Battles, event log, backups
-- **Campaign_Resources**: Mission resources, honour libraries
-
-### Manual Backups
-
-Create manual backups anytime:
-1. Click **"Save Campaign"**
-2. The system stores the **last 10 backups**
-3. Backups are timestamped for easy identification
-
-### Export/Import
-
-**Export Options**:
-- **Full Campaign**: Everything (JSON format)
-- **Player Data**: One player's roster
-- **Units Only**: Just the units
-
-**Import Options**:
-- **Full Campaign**: Replace entire campaign
-- **Player Merge**: Add player to existing campaign
-- **Unit Merge**: Add units to a player's roster
-
-### Data Validation
-
-The system automatically validates data on load:
-- Checks for missing/corrupt data
-- Detects orphaned units
-- Validates CP calculations
-- Warns about supply limit violations
-- Reports errors and warnings
-
----
-
-## Troubleshooting
-
-### Campaign Won't Load
-
-1. Check the **Campaign_History** notebook for backups
-2. Look for the most recent backup (timestamped)
-3. Copy the backup data
-4. Use **Import** → **Full Campaign** to restore
-
-### Data Looks Incorrect
-
-1. Click **"Validate Campaign"** (if available in admin menu)
-2. Review the validation report
-3. Fix any errors reported
-4. Re-save the campaign
-
-### Supply Calculator Wrong
-
-The CP formula is: `CP = floor(XP/5) + Honours - Scars`
-
-If it seems wrong:
-- Check if unit has TITANIC flag (doubles honour costs)
-- Verify honour tier (Artificer +1, Antiquity +2, Legendary +3)
-- Count battle scars (each -1 CP)
-
-### Performance Issues
-
-If the mod is slow:
-- Reduce auto-save frequency in settings
-- Clear old battle history (keep last 50 battles)
-- Disable performance monitoring if enabled
-
-### Missing Features
-
-Some features require specific setup:
-- **Map System**: Campaign must be created with map enabled
-- **Territory Bonuses**: Hexes must be configured individually
-- **Mission Resources**: Mission pack must be selected during setup
-
-### Getting Help
-
-If you encounter bugs or issues:
-1. Check the validation report for data errors
-2. Review the error log in Performance Monitor
-3. Create a GitHub issue with your campaign export
-4. Include steps to reproduce the problem
-
----
-
-## Tips & Best Practices
-
-### For Campaign Masters
-
-- **Set clear house rules** before starting
-- **Back up before major changes** (requisitions, big battles)
-- **Validate data regularly** to catch issues early
-- **Use the event log** to track campaign history
-- **Enable performance monitoring** to identify slow operations
-
-### For Players
-
-- **Save after every battle** to prevent data loss
-- **Review CP calculations** after ranking up
-- **Plan requisitions carefully** - RP is precious!
-- **Track your agendas** - they grant honours!
-- **Don't exceed 3 scars** - or face permanent destruction!
-
-### Campaign Balance
-
-- **Supply Limit**: 50 PL is balanced for most groups
-- **RP Generation**: Winners get 2-3 RP, losers get 1 RP
-- **XP Caps**: 30 XP for non-CHARACTER units
-- **Scar Limit**: 3 scars max before forced Devastating Blow
-
----
-
-## Keyboard Shortcuts
-
-_(To be implemented in future versions)_
-
-- `Ctrl+S` - Manual save
-- `Ctrl+V` - Validate campaign
-- `Ctrl+B` - Record new battle
-- `Ctrl+U` - Add new unit
-
----
-
-## Glossary
-
-- **CP** - Crusade Points (unit power level in campaign)
-- **XP** - Experience Points (gained from battles)
-- **RP** - Requisition Points (campaign currency)
-- **OOB** - Order of Battle (player's unit roster)
-- **PL** - Power Level (unit points cost)
-- **Rank** - Experience level (1-5, based on XP)
-- **Supply Limit** - Maximum CP allowed in OOB
-
----
-
-**For technical documentation, see [ARCHITECTURE.md](ARCHITECTURE.md)**
-**For quick reference, see [QUICK_START.md](QUICK_START.md)**
-**For deployment instructions, see [DEPLOYMENT.md](DEPLOYMENT.md)**
+Everyone, at first. **Settings > Campaign > Locked** limits players to their own force and their own battles.
+The host and promoted players can always change everything, and only they can lock or unlock.
+A force belongs to a Steam account, whatever seat that player takes. *Edit force* can give it to someone else. *Unlink* there
+removes the account; the force then belongs to whoever sits in its colour.
+Spectators (Grey) have to take a seat to open a window.

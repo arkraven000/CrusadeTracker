@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,23 +26,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # -----------------------------------------------------------------
-      # Lua lint (optional — uncomment when luacheck is configured)
-      # -----------------------------------------------------------------
-      # - name: Install luacheck
-      #   run: |
-      #     sudo apt-get update -qq
-      #     sudo apt-get install -y -qq luarocks
-      #     sudo luarocks install luacheck
-      #
-      # - name: Lint Lua
-      #   run: npm run lint
+      - name: Install Lua 5.1 and mono (runs MoonSharp, the interpreter the game uses)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1 mono-runtime mono-mcs unzip
 
-      - name: Bundle Lua modules
-        run: npm run build:bundle-only
-
-      - name: Build TTS save
+      - name: Build
         run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Check every screen
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          npm run screens
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
 
       - name: Upload bundled Lua
         uses: actions/upload-artifact@v4
@@ -52,3 +60,9 @@ jobs:
         with:
           name: CrusadeTracker.json
           path: dist/CrusadeTracker.json
+
+      - name: Upload droppable object
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrusadeTrackerObject.json
+          path: dist/CrusadeTrackerObject.json

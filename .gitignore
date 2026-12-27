@@ -14,3 +14,9 @@ Thumbs.db
 *~
 .vscode/
 .idea/
+
+# Test output
+screenshots/
+
+# Downloaded test tools
+.cache/
